@@ -10,8 +10,15 @@ that can bite an existing deployment get written down.
 ## Attestation evidence commitments
 
 Apply migration `0034_attestation_evidence_commitments.sql` before starting
-the new server if auto-migration is disabled. Upgrade every reader that verifies
-the ledger before setting `FIDES_LEDGER_EVIDENCE_V2=true` on writers.
+the new server if auto-migration is disabled.
+
+Version 2 is now the default for new attestations. Before upgrading writers,
+upgrade every reader that verifies the ledger (the server, the `fides` CLI and
+any offline audit-pack verifier) to a release that includes #556. To hold
+writers on version 1 for one more release while readers catch up, set
+`FIDES_LEDGER_EVIDENCE_V2=false`; the server logs a warning at startup while
+it is set. Any other value, or no value, writes version 2. The opt-out will be
+removed in a later release.
 
 New version 2 entries bind attachment identities, SHA-256 digests, artifact
 and signer metadata, and the policy definition used for the attestation.

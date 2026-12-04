@@ -63,7 +63,7 @@ func TestAttestationChainIntegration(t *testing.T) {
 }
 
 func TestMixedAttestationChainAnchorIntegration(t *testing.T) {
-	t.Setenv("FIDES_LEDGER_EVIDENCE_V2", "")
+	t.Setenv("FIDES_LEDGER_EVIDENCE_V2", "false")
 	f := newRouteAuthFixture(t)
 	t.Setenv("FIDES_TSA_ROOTS", "")
 	org, trail := f.own["org"], f.own["trail"]
@@ -314,4 +314,23 @@ func verifyChain(t *testing.T, s *Server, ctx context.Context, trail uuid.UUID) 
 		t.Fatalf("decode verdict: %v", err)
 	}
 	return v
+}
+
+func TestAttestationDefaultsToEvidenceV2Integration(t *testing.T) {
+	t.Setenv("FIDES_LEDGER_EVIDENCE_V2", "")
+	os.Unsetenv("FIDES_LEDGER_EVIDENCE_V2") // t.Setenv restores it; the unset makes it truly absent
+	f := newRouteAuthFixture(t)
+	trail := f.own["trail"]
+	body := fmt.Sprintf(`{"trail_id":%q,"name":"default","type_name":"fixture","payload":"{}"}`, trail)
+	expectRecording(t, postRecording(f.handler, "/api/v1/attestations", "", "application/json",
+		strings.NewReader(body), f.sessions[auth.RoleWriter]), http.StatusCreated)
+	var version int
+	var evidence sql.NullString
+	if err := f.pool.QueryRow(`SELECT hash_version, evidence_inputs FROM attestations WHERE trail_id=$1 AND name='default'`,
+		trail).Scan(&version, &evidence); err != nil {
+		t.Fatal(err)
+	}
+	if version != 2 || evidence.String == "" {
+		t.Fatalf("unset FIDES_LEDGER_EVIDENCE_V2 wrote hash_version = %d, evidence_inputs = %q; want 2 with evidence", version, evidence.String)
+	}
 }

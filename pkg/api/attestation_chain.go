@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 
@@ -85,8 +86,8 @@ func insertAttestation(ctx context.Context, tx *sql.Tx, att *models.Attestation,
 	var evidence any
 	contentHash := ledger.ContentHash(att.TrailID.String(), att.Name, att.TypeName,
 		ledger.CanonicalJSON(att.Payload), att.IsCompliant, prevHash)
-	// Enable new writes once every active ledger reader supports version 2.
-	if os.Getenv("FIDES_LEDGER_EVIDENCE_V2") == "true" {
+	// Version 2 is the default; FIDES_LEDGER_EVIDENCE_V2=false keeps version 1 for one release while old readers are upgraded.
+	if LedgerEvidenceV2Enabled() {
 		if inputs.Attachments == nil {
 			inputs.Attachments = []attachmentCommitment{}
 		}
@@ -237,4 +238,15 @@ func (s *Server) handleVerifyTrailChain(w http.ResponseWriter, r *http.Request) 
 		Verdict:        verdict,
 		ExternalAnchor: s.externalAnchorStatus(r.Context(), trailID, head),
 	})
+}
+
+// LedgerEvidenceV2Enabled reports whether new attestations commit their evidence inputs (hash version 2).
+// Only the exact value "false" opts out.
+func LedgerEvidenceV2Enabled() bool { return os.Getenv("FIDES_LEDGER_EVIDENCE_V2") != "false" }
+
+// WarnLedgerConfig logs a startup warning while the temporary version 1 opt-out is in use.
+func WarnLedgerConfig() {
+	if !LedgerEvidenceV2Enabled() {
+		log.Printf("ledger: FIDES_LEDGER_EVIDENCE_V2=false — evidence inputs are not committed to the chain; new attestations use hash version 1 (opt-out is temporary)")
+	}
 }

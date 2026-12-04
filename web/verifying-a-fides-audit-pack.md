@@ -22,9 +22,11 @@ Retain each public key for as long as you need to verify packs it signed.
 The detached signature identifies the signing key by the SHA-256 fingerprint
 of its raw Ed25519 public key.
 
-Upgrade ledger readers before enabling version 2 evidence writes with
-`FIDES_LEDGER_EVIDENCE_V2=true`. Older attestations retain their original
-hashes and can still appear in a signed pack.
+New attestations use ledger version 2 by default, so ledger readers must be
+from a release that includes version 2 support (#556). Writers can stay on
+version 1 for one release with `FIDES_LEDGER_EVIDENCE_V2=false`. Older
+attestations retain their original hashes and can still appear in a signed
+pack.
 
 ## Download a pack
 
