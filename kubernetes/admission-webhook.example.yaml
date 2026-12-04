@@ -7,6 +7,8 @@
 #      today, so front it with a TLS-terminating service/sidecar and set caBundle
 #      to the signing CA. Do not route the webhook through an ingress or load
 #      balancer: their access logs would record the token in the path.
+#      When the API server can't reach Fides, Kubernetes includes the webhook
+#      URL (token included) in its error text: rotate the token after an outage.
 #   2. Server env: set FIDES_ADMISSION_ORG_ID=<tenant uuid> and
 #      FIDES_ADMISSION_MODE=enforce (default "audit" only warns). In enforce mode
 #      an invalid FIDES_ADMISSION_ORG_ID denies every Pod.

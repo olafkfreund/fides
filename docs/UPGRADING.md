@@ -34,6 +34,15 @@ that can bite an existing deployment get written down.
 - Keep the webhook on the in-cluster service, not an ingress: ingress and load
   balancer access logs would record the token. The reference manifest
   `kubernetes/admission-webhook.example.yaml` includes a NetworkPolicy example.
+- **Where the token can still appear.** When the API server can't reach Fides
+  (TLS failure, timeout, connection refused), Kubernetes puts the full webhook
+  URL, token included, in its error text. That text goes to the API server
+  logs (on EKS, the control-plane logs if enabled) and, with
+  `failurePolicy: Fail`, back to whoever created the Pod. Fides can't redact
+  it: the error is produced before the request arrives. The token only guards
+  admission verdicts, but treat it as exposed after any webhook outage: rotate
+  it with the cutover steps above, and restrict who can read control-plane
+  logs.
 
 ## Attestation evidence commitments
 

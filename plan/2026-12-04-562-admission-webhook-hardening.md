@@ -161,6 +161,8 @@ Three files outside `files:`, each forced by an existing repo check:
 - `pkg/api/auth_routes_test.go`: `TestMutationRouteInventory` requires every new POST route to be classified, so the token route joins the legacy one as `admissionTLS` (public, own credential check).
 - `pkg/api/auth_routes_integration_test.go`: `checkAdmission` encoded the fail-open being fixed (`enforce` with no tenant expected **allowed**). It now expects the deny, adds an unconfigured-audit case, and sets a token and substitutes it for the `{token}` route.
 
+- Owner decision on codex-diff r1 F1: keep the path token and document that Kubernetes webhook errors can expose it, with rotation after an outage (`docs/UPGRADING.md`, manifest comment). Docs only; the design is unchanged.
+
 Also: the manifest's YAML parse ran under `nix shell` (python3 with pyyaml), because the host python has no `yaml` module. gosec ran with `-exclude-dir=.devenv` (the local Go module cache; CI has none).
 
 ## Evidence
@@ -190,7 +192,7 @@ Also: the manifest's YAML parse ran under `nix shell` (python3 with pyyaml), bec
 - codex r1 F7 ConstantTimeCompare leaks length mismatch => fixed (step 2: compare SHA-256 digests)
 - codex r1 F8 Integration command differs from CI (-p 1, EndToEnd) => fixed (Tests use the CI command)
 - codex-diff r1: 8 findings
-- codex-diff r1 F1 [blocker] Kubernetes webhook transport errors include the URL, so the path token reaches API server logs and, under failurePolicy: Fail, the Pod creator => deferred: owner decision (reopens the spec's token transport; not fixable inside Fides)
+- codex-diff r1 F1 [blocker] Kubernetes webhook transport errors include the URL, so the path token reaches API server logs and, under failurePolicy: Fail, the Pod creator => rejected: owner accepted the residual risk (option 1, keep the path token); exposure and rotation documented in docs/UPGRADING.md and the reference manifest
 - codex-diff r1 F2 [blocker] A malformed prefix (/api//v1/admission/...) skipped the unclean-path guard and the telemetry label => fixed (classify on raw and cleaned path in auth_middleware.go and telemetry.go; two new unclean-path test cases)
 - codex-diff r1 F3 NetworkPolicy allowed 8080, the plain-HTTP port, not the TLS listener => fixed (REPLACE_WITH_TLS_TARGET_PORT with comment)
 - codex-diff r1 F4 Auth-order test passed even with the order reversed (nil DB skips the lookup) => fixed (portal tenant unset, so the portal branch would answer 503)
