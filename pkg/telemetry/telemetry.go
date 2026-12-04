@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -61,7 +62,12 @@ func Middleware(next http.Handler) http.Handler {
 			atomic.AddInt64(&Instance.totalErrors, 1)
 		}
 
-		key := fmt.Sprintf("%s %s %d", r.Method, r.URL.Path, rec.statusCode)
+		route := r.URL.Path
+		// The admission webhook carries a secret in its path: label the route, never the token.
+		if strings.HasPrefix(route, "/api/v1/admission/validate/") {
+			route = "/api/v1/admission/validate/{token}"
+		}
+		key := fmt.Sprintf("%s %s %d", r.Method, route, rec.statusCode)
 
 		Instance.mu.Lock()
 		Instance.requestCounts[key]++

@@ -155,9 +155,27 @@ Revert the merge commit. There is no schema or data change. Deployments that set
 
 ## Deviations
 
-None yet.
+Three files outside `files:`, each forced by an existing repo check:
+
+- `pkg/api/swagger.go`: `TestEveryRouteIsDocumented` fails for any registered route missing from the OpenAPI document, so the token route is documented (path parameter, 200, empty 404).
+- `pkg/api/auth_routes_test.go`: `TestMutationRouteInventory` requires every new POST route to be classified, so the token route joins the legacy one as `admissionTLS` (public, own credential check).
+- `pkg/api/auth_routes_integration_test.go`: `checkAdmission` encoded the fail-open being fixed (`enforce` with no tenant expected **allowed**). It now expects the deny, adds an unconfigured-audit case, and sets a token and substitutes it for the `{token}` route.
+
+Also: the manifest's YAML parse ran under `nix shell` (python3 with pyyaml), because the host python has no `yaml` module. gosec ran with `-exclude-dir=.devenv` (the local Go module cache; CI has none).
 
 ## Evidence
+
+- 1 red: `go test ./pkg/api -run TestAdmissionEnforceDenies -count=1` → FAIL: enforce mode with no tenant must deny and echo uid u3, got &{UID:u3 Allowed:true ... Warnings:[Fides admission: FIDES_ADMISSION_ORG_ID not configured; allowing]}
+- 1: `go test ./pkg/api -run TestAdmission -count=1` → ok
+- 2 red: `go test ./pkg/api -run 'TestAdmission|TestIsPublic' -count=1` → FAIL: correct token: got 503 API authentication is not configured on the server; token route with token unset: got 503, 51 body bytes; isPublicPath("/api/v1/admission/validate/x") = false
+- 2: `go test ./pkg/api -run 'TestAdmission|TestIsPublic' -count=1` → ok (TestAdmissionTokenRoute, TestAdmissionTokenUnsetAndShort, TestIsPublicAdmissionPaths PASS)
+- 3 red: `go test ./pkg/telemetry ./pkg/api -run 'Telemetry|Metrics' -count=1` → FAIL: metrics must label the admission token route, not the token; /metrics (HTTP 200) exposes an admission token
+- 3: `go test ./pkg/telemetry ./pkg/api -run 'Telemetry|Metrics|TestAdmission' -count=1` → ok
+- 3: pkg/telemetry/telemetry_test.go
+- 4: `go test ./pkg/api -run TestWarnAdmissionConfig -count=1 && go build ./...` → ok
+- 5: `go test ./pkg/api -run TestAdmission -count=1` → ok; `grep -rn "via mTLS" pkg/api` → no output
+- 6: manifest parse → ['ValidatingWebhookConfiguration', 'NetworkPolicy']; `grep -n "nip.io\|Option B" kubernetes/admission-webhook.example.yaml` → no output; `scripts/check-docs-web-parity.sh` → docs/ and web/ document the same sections
+- all: `go build ./... && go vet ./... && go test ./... -count=1` → ok; CI integration command → ok (pkg/api 173.2s); `gosec -severity medium -confidence high -exclude-dir=.devenv ./...` → 0 issues
 
 ## Review triage
 

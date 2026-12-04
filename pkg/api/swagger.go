@@ -841,6 +841,33 @@ const SwaggerJSON = `{
         }
       }
     },
+    "/admission/validate/{token}": {
+      "post": {
+        "tags": [
+          "Admission"
+        ],
+        "summary": "Admission Validate (token)",
+        "description": "Kubernetes ValidatingAdmissionWebhook entry point authenticated by the FIDES_ADMISSION_TOKEN path token. A wrong or unconfigured token returns an empty 404. Request and response are an admission.k8s.io/v1 AdmissionReview.",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AdmissionReview with the verdict"
+          },
+          "404": {
+            "description": "Wrong or unconfigured token (empty body)"
+          }
+        }
+      }
+    },
     "/ai-assessments": {
       "get": {
         "tags": [

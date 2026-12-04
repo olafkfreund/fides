@@ -1,16 +1,21 @@
 # Reference ValidatingWebhookConfiguration for the Fides image-compliance gate.
-# It calls the Fides server's /api/v1/admission/validate, which denies Pods whose
-# image digests are unregistered (shadow) or non-compliant in Fides.
+# It calls the Fides server's /api/v1/admission/validate/<token>, which denies
+# Pods whose image digests are unregistered (shadow) or non-compliant in Fides.
 #
 # PREREQUISITES (this file is a template — adapt before applying):
 #   1. TLS: admission webhooks require HTTPS. The Fides server serves plain HTTP
-#      today, so either (a) front it with a TLS-terminating service/sidecar and
-#      set caBundle to the signing CA, or (b) use clientConfig.url pointing at the
-#      ingress (publicly-trusted cert; omit caBundle).
+#      today, so front it with a TLS-terminating service/sidecar and set caBundle
+#      to the signing CA. Do not route the webhook through an ingress or load
+#      balancer: their access logs would record the token in the path.
 #   2. Server env: set FIDES_ADMISSION_ORG_ID=<tenant uuid> and
-#      FIDES_ADMISSION_MODE=enforce (default "audit" only warns).
-#   3. Opt namespaces in by labeling them:  kubectl label ns <ns> fides-admission=enforce
-#   4. Start with failurePolicy: Ignore; switch to Fail once you trust it.
+#      FIDES_ADMISSION_MODE=enforce (default "audit" only warns). In enforce mode
+#      an invalid FIDES_ADMISSION_ORG_ID denies every Pod.
+#   3. Server env: set FIDES_ADMISSION_TOKEN to at least 32 random characters
+#      (e.g. `openssl rand -hex 32`) and put the same value in service.path below.
+#      Once it is set, the tokenless path returns 404. See docs/UPGRADING.md.
+#   4. Opt namespaces in by labeling them:  kubectl label ns <ns> fides-admission=enforce
+#   5. Start with failurePolicy: Ignore; switch to Fail once you trust it.
+#   6. Restrict who can reach the server with the NetworkPolicy at the end of this file.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
@@ -31,12 +36,32 @@ webhooks:
         resources: ["pods"]
         scope: Namespaced
     clientConfig:
-      # Option A — in-cluster service (server must serve TLS on the target port):
+      # In-cluster service (server must serve TLS on the target port):
       service:
         namespace: fides
         name: fides-server
-        path: /api/v1/admission/validate
+        path: /api/v1/admission/validate/REPLACE_WITH_TOKEN
         port: 443
       caBundle: REPLACE_WITH_BASE64_PEM_CA
-      # Option B — via the ingress (publicly-trusted cert; remove `service` + `caBundle`):
-      # url: https://fides.13.134.88.9.nip.io/api/v1/admission/validate
+---
+# Only the Kubernetes API server should reach the webhook. On EKS the control
+# plane reaches pods from cluster-specific addresses: replace the CIDR with your
+# cluster's range. This policy also limits the rest of the Fides API to that
+# range, so merge it with your existing policies for portal and CLI traffic.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fides-admission-webhook
+  namespace: fides
+spec:
+  podSelector:
+    matchLabels:
+      app: fides-server
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: REPLACE_WITH_CONTROL_PLANE_CIDR
+      ports:
+        - protocol: TCP
+          port: 8080

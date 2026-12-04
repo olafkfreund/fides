@@ -684,13 +684,19 @@ func loginCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 func (f *routeAuthFixture) checkAdmission(t *testing.T, pattern string) {
 	body := fmt.Sprintf(`{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview",
 		"request":{"uid":"fixture-pod","object":{"spec":{"containers":[{"name":"fixture","image":"images.example.invalid/fixture@sha256:%s"}]}}}}`, f.own["sha"])
+	if strings.Contains(pattern, "{token}") {
+		const token = "0123456789abcdef0123456789abcdef"
+		t.Setenv("FIDES_ADMISSION_TOKEN", token)
+		pattern = strings.Replace(pattern, "{token}", token, 1)
+	}
 	for _, test := range []struct {
-		name, org, mode string
-		allowed         bool
+		name, org, mode, denial string
+		allowed                 bool
 	}{
-		{"unconfigured", "", "enforce", true},
-		{"audit", f.own["org"], "audit", true},
-		{"enforce", f.own["org"], "enforce", false},
+		{"unconfigured audit", "", "audit", "", true},
+		{"unconfigured enforce", "", "enforce", "FIDES_ADMISSION_ORG_ID not configured; denying", false},
+		{"audit", f.own["org"], "audit", "", true},
+		{"enforce", f.own["org"], "enforce", "is not registered in Fides", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("FIDES_ADMISSION_ORG_ID", test.org)
@@ -704,7 +710,7 @@ func (f *routeAuthFixture) checkAdmission(t *testing.T, pattern string) {
 			resp := review.Response
 			warned := len(resp.Warnings) > 0
 			if resp.UID != "fixture-pod" || resp.Allowed != test.allowed || (test.allowed && !warned) ||
-				(!test.allowed && (resp.Status == nil || !strings.Contains(resp.Status.Message, "is not registered in Fides"))) {
+				(!test.allowed && (resp.Status == nil || !strings.Contains(resp.Status.Message, test.denial))) {
 				t.Errorf("unexpected admission verdict: %s", rec.Body)
 			}
 			if changed := changedRouteTables(before, f.snapshot(t)); len(changed) > 0 {
