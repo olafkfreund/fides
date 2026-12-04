@@ -48,6 +48,7 @@ to reach the server. The sensor additionally uses `MCP_SENSOR_RESPONSE`
 | `AWS_REGION` | AWS region (S3 / Secrets Manager / ECS / Lambda) |
 | `FIDES_OBJECT_LOCK_MODE` | WORM retention: `GOVERNANCE` or `COMPLIANCE` (bucket must have Object Lock enabled) |
 | `FIDES_EVIDENCE_RETENTION_DAYS` | Retain-until window (days) for WORM evidence |
+| `FIDES_LEDGER_EVIDENCE_V2` | Ledger hash version for new attestations. Default: version 2 (commits evidence inputs). `false` keeps version 1 for one release (temporary opt-out, logs a startup warning) |
 
 ## Server — secrets
 

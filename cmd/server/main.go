@@ -177,6 +177,7 @@ func main() {
 		MaxHeaderBytes:    1 << 20, // 1 MiB
 	}
 
+	api.WarnLedgerConfig()
 	api.WarnAdmissionConfig()
 
 	// Graceful shutdown on SIGINT/SIGTERM.
