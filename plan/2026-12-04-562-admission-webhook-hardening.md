@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 562
 spec: spec/2026-12-04-562-admission-webhook-hardening.md
 tiers:
