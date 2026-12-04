@@ -142,9 +142,13 @@ None yet.
 
 - 1: Dockerfile.server
 - 1: Dockerfile.reporter
-- 1: `docker buildx build --progress=plain -f Dockerfile.server --build-arg APK_REFRESH=566-1796404783-{1,1,2} .` → build 1 ran `apk upgrade`, npm and go build; build 2 all `CACHED`; build 3 ran `apk upgrade`, with `npm ci`, both `npm run build` and all three `go build` `CACHED`
-- 1: `docker buildx build --progress=plain -f Dockerfile.reporter --build-arg APK_REFRESH=566-1796404783-{1,1,2} .` → build 2 `apk upgrade` `CACHED`; build 3 ran `apk upgrade`, `go build` `CACHED`
-- 1: `docker build -f Dockerfile.server .` (arg unset) → exit 0
+- 1: `docker buildx build --progress=plain -f Dockerfile.server --build-arg APK_REFRESH=566-1796404783-1 -t t566 .` (build 1) → exit 0; `[stage-2 2/7] RUN apk upgrade`, `[portal 4/7] RUN npm ci`, `[portal 6/7]`/`[portal 7/7] RUN npm run build` and `[builder 11-13/13] RUN … go build` all ran
+- 1: `docker buildx build --progress=plain -f Dockerfile.server --build-arg APK_REFRESH=566-1796404783-1 -t t566 .` (build 2, same value) → exit 0; `[stage-2 2/7] RUN apk upgrade` `CACHED`, and every npm and go build step `CACHED`
+- 1: `docker buildx build --progress=plain -f Dockerfile.server --build-arg APK_REFRESH=566-1796404783-2 -t t566 .` (build 3, new value) → exit 0; `[stage-2 2/7] RUN apk upgrade` ran; `[portal 4/7]`, `[portal 6/7]`, `[portal 7/7]` and `[builder 11/13]`, `[builder 12/13]`, `[builder 13/13]` `CACHED`
+- 1: `docker buildx build --progress=plain -f Dockerfile.reporter --build-arg APK_REFRESH=566-1796404783-1 -t t566 .` (build 1) → exit 0; `[stage-1 2/3] RUN apk upgrade` and `[builder 5/5] RUN … go build` ran
+- 1: `docker buildx build --progress=plain -f Dockerfile.reporter --build-arg APK_REFRESH=566-1796404783-1 -t t566 .` (build 2, same value) → exit 0; `[stage-1 2/3] RUN apk upgrade` `CACHED`, `[builder 5/5]` `CACHED`
+- 1: `docker buildx build --progress=plain -f Dockerfile.reporter --build-arg APK_REFRESH=566-1796404783-2 -t t566 .` (build 3, new value) → exit 0; `[stage-1 2/3] RUN apk upgrade` ran, `[builder 5/5] RUN … go build` `CACHED`
+- 1: `docker build -q -f Dockerfile.server -t t566 .` (arg unset) → exit 0
 - 2: .github/workflows/publish-ghcr.yml
 - 2 red: `gh run view 47375631323 --attempt 1` (Publish images to GHCR, c63b66d) → failure: `apk upgrade` layer `CACHED`, Trivy found 7 fixable HIGH (busybox 1.37.0-r30, libcrypto3/libssl3 3.5.9-r1)
 - 2: `actionlint .github/workflows/publish-ghcr.yml` → no output, exit 0
@@ -155,3 +159,5 @@ None yet.
 - codex r1: 2 findings
 - codex r1 F1 [blocker] plan omits the spec's three-build cache check on Dockerfile.server (only reporter tested) => fixed (step 1 verify and Tests now run the A/A/B sequence on both Dockerfiles, server first)
 - codex r1 F2 post-merge step 2 required CI earlier-stage cache hits that the shared default GHA cache scope cannot guarantee => fixed (post-merge now requires apk upgrade to execute and Trivy to pass on both attempts; earlier-stage reuse is proven locally)
+- codex-diff r1: 1 finding
+- codex-diff r1 F1 step 1 evidence wrote the three builds as one brace-expanded command (`{1,1,2}`), which bash expands into one invocation, so the A/A/B sequence was not shown => fixed (Evidence lists each of the six builds as its own command with its per-build result)
