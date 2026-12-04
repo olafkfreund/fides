@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 563
 intent: intent/2026-12-04-563-ledger-v2-default.md
 ---
