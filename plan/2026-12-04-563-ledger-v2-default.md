@@ -108,3 +108,4 @@ Revert the merge commit, or set `FIDES_LEDGER_EVIDENCE_V2=false` and restart (no
 - codex r1 F2 [blocker] Step 2 had no check that the startup warning is emitted => fixed (step 2: WarnLedgerConfig helper plus captured-log test)
 - codex r1 F3 Field is `Version` in signed chain.json, not `hash_version` => fixed (plan restatement corrected; spec wording noted, decision unchanged)
 - codex r1 F4 Parity script compares headings only, so it can't catch stale opt-in instructions => fixed (step 3: grep and readback added)
+- codex-diff r1: 0 findings (verdict NOT READY only because its sandbox could not run `go test`: read-only /tmp, no FIDES_TEST_DB_DSN; it confirmed all 10 changed files map to plan steps, the docs parity script and the stale-instruction grep)
