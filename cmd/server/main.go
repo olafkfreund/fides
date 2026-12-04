@@ -177,6 +177,8 @@ func main() {
 		MaxHeaderBytes:    1 << 20, // 1 MiB
 	}
 
+	api.WarnLedgerConfig()
+
 	// Graceful shutdown on SIGINT/SIGTERM.
 	go func() {
 		log.Printf("Fides API Server %s running on port %s...", version.String(), port)

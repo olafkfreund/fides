@@ -89,9 +89,17 @@ Revert the merge commit, or set `FIDES_LEDGER_EVIDENCE_V2=false` and restart (no
 
 ## Deviations
 
-None yet.
+- Tests: `go test ./cmd/cli -run AuditPack` matches no test. The CLI audit-pack tests are `TestVerifyPackLocalFixtures` and `TestDownloadSignedAuditPublishesPair`; those were run instead.
+- gosec run with `-exclude-dir=.devenv`: without it, gosec scans the local Go module cache under `.devenv/` (50 third-party findings, none in project code). CI has no `.devenv/`.
 
 ## Evidence
+
+- 1 red: `go test ./pkg/api -run TestAttestationDefaultsToEvidenceV2Integration -count=1` (unchanged writer) → FAIL: unset FIDES_LEDGER_EVIDENCE_V2 wrote hash_version = 1, evidence_inputs = ""; want 2 with evidence
+- 1: `go test ./pkg/api -run 'TestLedgerEvidenceV2Enabled|TestAttestationDefaultsToEvidenceV2Integration|TestMixedAttestationChainAnchorIntegration|TestSignedAuditPackIntegration' -count=1` → ok (all 4 PASS; signed pack: LegacyCount 1, incomplete "ledger has 1 unhashed and 1 legacy attestations")
+- 1: pkg/api/attestation_chain_test.go
+- 2: `go test ./pkg/api -run TestWarnLedgerConfig -count=1 && go build ./... && go vet ./cmd/server` → ok
+- 3: `scripts/check-docs-web-parity.sh` → docs/ and web/ document the same sections; `grep -rn "FIDES_LEDGER_EVIDENCE_V2=true" docs/ web/*.md .claude/skills/fides/reference/` → no matches
+- all: `go build ./... && go vet ./... && go test ./... -count=1` → ok; CI integration command → ok (pkg/api 169.7s); `go test ./pkg/ledger -run TestVerifyMixedCommitmentFixture` → ok; `gosec -severity medium -confidence high -exclude-dir=.devenv ./...` → 0 issues
 
 ## Review triage
 

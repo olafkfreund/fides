@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -56,6 +57,13 @@ func TestSignedAuditPackIntegration(t *testing.T) {
 	policyID := uuid.New()
 	mustExec(t, f.pool, `INSERT INTO attestation_types (id,org_id,name,schema,jq_rules)
 		VALUES ($1,$2,'audit-policy','{"type":"object"}',ARRAY['.ok == true'])`, policyID, org)
+
+	// A hashed version 1 entry first: a pack must verify across the v1 -> v2 switch.
+	t.Setenv("FIDES_LEDGER_EVIDENCE_V2", "false")
+	expectRecording(t, postRecording(f.handler, "/api/v1/attestations", "", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"trail_id":%q,"name":"legacy","type_name":"fixture","payload":"{}"}`, trail)),
+		f.sessions[auth.RoleWriter]), http.StatusCreated)
+	t.Setenv("FIDES_LEDGER_EVIDENCE_V2", "true")
 
 	// Record real attachments through both supported upload key layouts.
 	payload := []string{"exact keyed evidence\x00", "exact unkeyed evidence\n"}
@@ -142,7 +150,8 @@ func TestSignedAuditPackIntegration(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(stamp.Certificates[0])
 	trust := auditpack.Trust{ArchiveKeys: []ed25519.PublicKey{key.Public().(ed25519.PublicKey)}, TSARoots: roots}
-	if got, err := auditpack.Verify(bytes.NewReader(body), signature, trust); err != nil || len(got.Incomplete) != 2 {
+	if got, err := auditpack.Verify(bytes.NewReader(body), signature, trust); err != nil || len(got.Incomplete) != 2 ||
+		got.Incomplete[0] != "ledger has 1 unhashed and 1 legacy attestations" {
 		t.Fatalf("offline verification did not preserve historical gaps: %+v, %v", got.Incomplete, err)
 	}
 	tampered := bytes.Clone(body)
@@ -157,7 +166,7 @@ func TestSignedAuditPackIntegration(t *testing.T) {
 	var manifest auditpack.Manifest
 	readAuditFixtureJSON(t, zr, "manifest.json", &manifest)
 	if manifest.Version != auditpack.Version || manifest.TrailID != trail || manifest.ChainHead != head ||
-		!manifest.Coverage.Valid || manifest.Coverage.EvidenceCount != 2 || manifest.Coverage.UnhashedCount != 1 ||
+		!manifest.Coverage.Valid || manifest.Coverage.EvidenceCount != 2 || manifest.Coverage.UnhashedCount != 1 || manifest.Coverage.LegacyCount != 1 ||
 		len(manifest.Attachments) != 3 || len(manifest.Members) != 7 || len(zr.File) != 8 {
 		t.Fatalf("unexpected manifest: %+v", manifest)
 	}
@@ -188,8 +197,9 @@ func TestSignedAuditPackIntegration(t *testing.T) {
 	}
 	var chain []auditpack.ChainRecord
 	readAuditFixtureJSON(t, zr, "chain.json", &chain)
-	if len(chain) != 3 || chain[1].ID != attestations[0].ID.String() || chain[2].ID != attestations[1].ID.String() ||
-		!strings.Contains(chain[1].Entry.Evidence, policyID.String()) || !strings.Contains(chain[1].Entry.Evidence, ".ok == true") {
+	if len(chain) != 4 || chain[1].Entry.Name != "legacy" || chain[1].Entry.Version != 1 || chain[1].Entry.ContentHash == "" ||
+		chain[2].ID != attestations[0].ID.String() || chain[3].ID != attestations[1].ID.String() || chain[2].Entry.PrevHash != chain[1].Entry.ContentHash ||
+		!strings.Contains(chain[2].Entry.Evidence, policyID.String()) || !strings.Contains(chain[2].Entry.Evidence, ".ok == true") {
 		t.Fatalf("unexpected chain or missing historical policy: %+v", chain)
 	}
 	var anchors []auditpack.Anchor
