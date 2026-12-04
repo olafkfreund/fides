@@ -175,6 +175,7 @@ Also: the manifest's YAML parse ran under `nix shell` (python3 with pyyaml), bec
 - 4: `go test ./pkg/api -run TestWarnAdmissionConfig -count=1 && go build ./...` → ok
 - 5: `go test ./pkg/api -run TestAdmission -count=1` → ok; `grep -rn "via mTLS" pkg/api` → no output
 - 6: manifest parse → ['ValidatingWebhookConfiguration', 'NetworkPolicy']; `grep -n "nip.io\|Option B" kubernetes/admission-webhook.example.yaml` → no output; `scripts/check-docs-web-parity.sh` → docs/ and web/ document the same sections
+- all (after codex-diff r1 fixes): `go build ./... && go vet ./... && go test ./... -count=1` → ok; CI integration command → ok (pkg/api 303.0s); manifest parse and parity → ok
 - all: `go build ./... && go vet ./... && go test ./... -count=1` → ok; CI integration command → ok (pkg/api 173.2s); `gosec -severity medium -confidence high -exclude-dir=.devenv ./...` → 0 issues
 
 ## Review triage
@@ -188,3 +189,12 @@ Also: the manifest's YAML parse ran under `nix shell` (python3 with pyyaml), bec
 - codex r1 F6 Rollout can't switch server and webhook path atomically => fixed (step 6: documented cutover window and failurePolicy behaviour)
 - codex r1 F7 ConstantTimeCompare leaks length mismatch => fixed (step 2: compare SHA-256 digests)
 - codex r1 F8 Integration command differs from CI (-p 1, EndToEnd) => fixed (Tests use the CI command)
+- codex-diff r1: 8 findings
+- codex-diff r1 F1 [blocker] Kubernetes webhook transport errors include the URL, so the path token reaches API server logs and, under failurePolicy: Fail, the Pod creator => deferred: owner decision (reopens the spec's token transport; not fixable inside Fides)
+- codex-diff r1 F2 [blocker] A malformed prefix (/api//v1/admission/...) skipped the unclean-path guard and the telemetry label => fixed (classify on raw and cleaned path in auth_middleware.go and telemetry.go; two new unclean-path test cases)
+- codex-diff r1 F3 NetworkPolicy allowed 8080, the plain-HTTP port, not the TLS listener => fixed (REPLACE_WITH_TLS_TARGET_PORT with comment)
+- codex-diff r1 F4 Auth-order test passed even with the order reversed (nil DB skips the lookup) => fixed (portal tenant unset, so the portal branch would answer 503)
+- codex-diff r1 F5 Token minimum counted bytes, not characters => fixed (utf8.RuneCountInString; multibyte test case)
+- codex-diff r1 F6 UPGRADING promised Kubernetes retries rejected creates => fixed (reworded: resubmit failed creates)
+- codex-diff r1 F7 Legacy admission tests broke when FIDES_ADMISSION_TOKEN is set in the environment => fixed (tests clear it)
+- codex-diff r1 F8 UPGRADING said audit mode also warns at startup => fixed (reworded)

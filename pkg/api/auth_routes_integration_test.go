@@ -684,6 +684,7 @@ func loginCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 func (f *routeAuthFixture) checkAdmission(t *testing.T, pattern string) {
 	body := fmt.Sprintf(`{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview",
 		"request":{"uid":"fixture-pod","object":{"spec":{"containers":[{"name":"fixture","image":"images.example.invalid/fixture@sha256:%s"}]}}}}`, f.own["sha"])
+	t.Setenv("FIDES_ADMISSION_TOKEN", "") // the legacy route 404s once a token is set
 	if strings.Contains(pattern, "{token}") {
 		const token = "0123456789abcdef0123456789abcdef"
 		t.Setenv("FIDES_ADMISSION_TOKEN", token)

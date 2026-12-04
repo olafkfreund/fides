@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path"
 	"runtime"
 	"strings"
 	"sync"
@@ -64,7 +65,7 @@ func Middleware(next http.Handler) http.Handler {
 
 		route := r.URL.Path
 		// The admission webhook carries a secret in its path: label the route, never the token.
-		if strings.HasPrefix(route, "/api/v1/admission/validate/") {
+		if strings.HasPrefix(route, "/api/v1/admission/validate/") || strings.HasPrefix(path.Clean(route), "/api/v1/admission/validate/") {
 			route = "/api/v1/admission/validate/{token}"
 		}
 		key := fmt.Sprintf("%s %s %d", r.Method, route, rec.statusCode)

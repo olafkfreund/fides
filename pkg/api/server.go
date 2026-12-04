@@ -14,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fides/pkg/admission"
 	"fides/pkg/ai"
@@ -769,7 +770,7 @@ func admissionToken() (token string, set bool) {
 	if token == "" {
 		return "", false
 	}
-	if len(token) < minAdmissionTokenLen {
+	if utf8.RuneCountInString(token) < minAdmissionTokenLen {
 		return "", true
 	}
 	return token, true

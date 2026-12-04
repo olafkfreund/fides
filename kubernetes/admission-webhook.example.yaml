@@ -63,5 +63,7 @@ spec:
         - ipBlock:
             cidr: REPLACE_WITH_CONTROL_PLANE_CIDR
       ports:
+        # The TLS listener the webhook Service targets (the TLS sidecar's
+        # container port), not the plain-HTTP Fides port 8080.
         - protocol: TCP
-          port: 8080
+          port: REPLACE_WITH_TLS_TARGET_PORT

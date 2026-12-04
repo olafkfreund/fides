@@ -33,6 +33,11 @@ func limitBody(next http.Handler) http.Handler {
 	})
 }
 
+// isAdmissionPath reports whether p is the admission webhook route or its token route.
+func isAdmissionPath(p string) bool {
+	return p == "/api/v1/admission/validate" || strings.HasPrefix(p, "/api/v1/admission/validate/")
+}
+
 // isPublicPath reports whether a request path is reachable without authentication.
 // Everything else under /api/v1 requires a valid bearer token.
 func isPublicPath(path string) bool {
@@ -93,7 +98,8 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 
 		// Admission webhook: authenticated by its own path token, so it goes to the
 		// mux before portal Basic Auth (no principal lookup, no database query).
-		if p := r.URL.Path; p == "/api/v1/admission/validate" || strings.HasPrefix(p, "/api/v1/admission/validate/") {
+		// Classified on the raw and the cleaned path, so "/api//v1/admission/..." can't slip past.
+		if p := r.URL.Path; isAdmissionPath(p) || isAdmissionPath(pathpkg.Clean(p)) {
 			// Refuse unclean paths here: the mux would answer with a redirect echoing the token.
 			if pathpkg.Clean(p) != p || strings.Contains(p, "//") {
 				w.WriteHeader(http.StatusNotFound)

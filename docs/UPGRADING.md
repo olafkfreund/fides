@@ -11,8 +11,9 @@ that can bite an existing deployment get written down.
 
 - **Enforce mode now denies when the tenant is missing.** With
   `FIDES_ADMISSION_MODE=enforce` and an empty or invalid `FIDES_ADMISSION_ORG_ID`,
-  the webhook denies every Pod instead of allowing it. Audit mode still allows,
-  with a warning. The server logs a warning at startup in both cases.
+  the webhook denies every Pod instead of allowing it, and the server logs a
+  warning at startup. Audit mode still allows; its warning is returned in each
+  admission response, not logged at startup.
 - **Optional caller token.** Set `FIDES_ADMISSION_TOKEN` (at least 32 random
   characters, e.g. `openssl rand -hex 32`) and point the webhook at
   `/api/v1/admission/validate/<token>`. A wrong token gets an empty 404. Once
@@ -24,8 +25,10 @@ that can bite an existing deployment get written down.
 - **Cutover.** Setting the token and repointing the webhook can't be atomic
   across a rolling update. Requests that reach a replica expecting the other
   path get 404, and the webhook's `failurePolicy` decides them: `Ignore` admits
-  the Pod without a verdict, `Fail` rejects it and Kubernetes retries. Do the
-  change in a quiet window and watch the API server's webhook errors. To roll
+  the Pod without a verdict, `Fail` rejects the create. A controller may try
+  again on its next reconcile, but a Pod created directly stays absent until
+  its caller resubmits it. Do the change in a quiet window, watch the API
+  server's webhook errors, and resubmit any creates that failed. To roll
   back, reverse the order: point the webhook at the tokenless path, then unset
   the token.
 - Keep the webhook on the in-cluster service, not an ingress: ingress and load

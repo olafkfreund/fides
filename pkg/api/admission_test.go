@@ -17,6 +17,7 @@ import (
 
 func postReview(t *testing.T, s *Server, body string) admission.AdmissionReview {
 	t.Helper()
+	t.Setenv("FIDES_ADMISSION_TOKEN", "") // the legacy handler 404s once a token is set
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/admission/validate", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	s.handleAdmissionValidate(rec, req)
@@ -113,9 +114,10 @@ func TestAdmissionTokenRoute(t *testing.T) {
 	expectEmpty404(t, routeAdmission(t, s, "/api/v1/admission/validate/wrong"+testAdmissionToken, nil), "wrong token")
 	expectEmpty404(t, routeAdmission(t, s, "/api/v1/admission/validate", nil), "legacy path with token set")
 
+	// Valid portal credentials with no portal tenant: if the portal branch ran first it would answer 503.
 	t.Setenv("PORTAL_USERNAME", "portal")
 	t.Setenv("PORTAL_PASSWORD", "portal-pass")
-	t.Setenv("FIDES_API_ORG_ID", uuid.NewString())
+	t.Setenv("FIDES_API_ORG_ID", "")
 	expectEmpty404(t, routeAdmission(t, s, "/api/v1/admission/validate/wrong", func(r *http.Request) {
 		r.SetBasicAuth("portal", "portal-pass")
 	}), "wrong token with portal Basic Auth")
@@ -125,6 +127,8 @@ func TestAdmissionTokenRoute(t *testing.T) {
 		"/api/v1/admission/validate/" + testAdmissionToken + "/",
 		"/api/v1/admission/validate//" + testAdmissionToken,
 		"/api/v1/admission/validate/./" + testAdmissionToken,
+		"/api//v1/admission/validate/" + testAdmissionToken,
+		"//api/v1/admission/validate/" + testAdmissionToken,
 	} {
 		expectEmpty404(t, routeAdmission(t, s, p, nil), "unclean path "+p)
 	}
@@ -144,6 +148,12 @@ func TestAdmissionTokenUnsetAndShort(t *testing.T) {
 	t.Setenv("FIDES_ADMISSION_TOKEN", short)
 	expectEmpty404(t, routeAdmission(t, s, "/api/v1/admission/validate/"+short, nil), "31-char token")
 	expectEmpty404(t, routeAdmission(t, s, "/api/v1/admission/validate", nil), "legacy path with short token set")
+
+	multibyte := strings.Repeat("\U0001F512", 8) // 32 bytes, 8 characters
+	t.Setenv("FIDES_ADMISSION_TOKEN", multibyte)
+	if tok, set := admissionToken(); tok != "" || !set {
+		t.Fatalf("an 8-character multibyte token must be set but unusable")
+	}
 }
 
 func TestIsPublicAdmissionPaths(t *testing.T) {
