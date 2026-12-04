@@ -140,7 +140,15 @@ None yet.
 
 ## Evidence
 
-None yet.
+- 1: Dockerfile.server
+- 1: Dockerfile.reporter
+- 1: `docker buildx build --progress=plain -f Dockerfile.server --build-arg APK_REFRESH=566-1796404783-{1,1,2} .` → build 1 ran `apk upgrade`, npm and go build; build 2 all `CACHED`; build 3 ran `apk upgrade`, with `npm ci`, both `npm run build` and all three `go build` `CACHED`
+- 1: `docker buildx build --progress=plain -f Dockerfile.reporter --build-arg APK_REFRESH=566-1796404783-{1,1,2} .` → build 2 `apk upgrade` `CACHED`; build 3 ran `apk upgrade`, `go build` `CACHED`
+- 1: `docker build -f Dockerfile.server .` (arg unset) → exit 0
+- 2: .github/workflows/publish-ghcr.yml
+- 2 red: `gh run view 47375631323 --attempt 1` (Publish images to GHCR, c63b66d) → failure: `apk upgrade` layer `CACHED`, Trivy found 7 fixable HIGH (busybox 1.37.0-r30, libcrypto3/libssl3 3.5.9-r1)
+- 2: `actionlint .github/workflows/publish-ghcr.yml` → no output, exit 0
+- 2: `python3 -I -c 'yaml.safe_load(...)'` (nix pyyaml) → build-args parses to `FIDES_VERSION=${{ github.sha }}\nAPK_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}\n`
 
 ## Review triage
 

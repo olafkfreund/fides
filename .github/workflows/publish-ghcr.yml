@@ -129,8 +129,10 @@ jobs:
           # than from a tag, so the commit IS the version -- and it matches the
           # :<sha> tag the image is pushed under, so a running server's version
           # names the exact image you can pull.
+          # APK_REFRESH forces the runtime stage's apk upgrade to run on every publish (#566).
           build-args: |
             FIDES_VERSION=${{ github.sha }}
+            APK_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
