@@ -98,6 +98,7 @@ var mutationRoutes = []mutationRoute{
 	{"POST /api/v1/servicenow/mcp/tools", "", `{"server":"fixture"}`, authenticated, 400, "ServiceNow is not configured for this organization", false},
 	{"POST /api/v1/servicenow/mcp/call", "", `{"server":"fixture","tool":"lookup"}`, adminOnly, 400, "ServiceNow is not configured for this organization", false},
 	{"POST /api/v1/admission/validate", "", "", admissionTLS, 0, "", false},
+	{"POST /api/v1/admission/validate/{token}", "", "", admissionTLS, 0, "", false},
 	{"POST /api/v1/environments/mcp", "", `{"environment_id":"$env","name":"inactive-sensor","transport":"sse","url":"https://sensor.example.invalid","args":[],"env_vars":{}}`, adminOnly, 200, "environment_mcp_servers", true},
 	{"POST /api/v1/environments/mcp/query", "", `{"environment_id":"$env","server_name":"inactive","tool_name":"read"}`, authenticated, 400, "Only stdio transport is supported currently in this environment", true},
 	{"POST /api/v1/environments/mcp/verify", "", `{"environment_id":"$env","server_name":"inactive","tool_name":"read","rules":["true"]}`, writerOnly, 400, "Only stdio transport is supported currently in this environment", true},

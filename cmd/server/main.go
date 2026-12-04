@@ -178,6 +178,7 @@ func main() {
 	}
 
 	api.WarnLedgerConfig()
+	api.WarnAdmissionConfig()
 
 	// Graceful shutdown on SIGINT/SIGTERM.
 	go func() {

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fides/pkg/admission"
 	"fides/pkg/ai"
@@ -280,9 +283,11 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/servicenow/mcp/tools", s.handleSNMCPTools)
 	mux.HandleFunc("POST /api/v1/servicenow/mcp/call", withMutationRole(auth.RoleAdmin, s.handleSNMCPCall))
 
-	// Kubernetes ValidatingAdmissionWebhook (deploy-time gate). Public: the API
-	// server authenticates via mTLS (configure a CA bundle + NetworkPolicy).
+	// Kubernetes ValidatingAdmissionWebhook (deploy-time gate). Public: optionally
+	// authenticated by a path token (FIDES_ADMISSION_TOKEN); restrict network
+	// access with a NetworkPolicy.
 	mux.HandleFunc("POST /api/v1/admission/validate", s.handleAdmissionValidate)
+	mux.HandleFunc("POST /api/v1/admission/validate/{token}", s.handleAdmissionValidateToken)
 
 	// Environment MCP Connections API
 	mux.HandleFunc("GET /api/v1/environments/mcp", s.handleListEnvironmentMCPServers)
@@ -743,11 +748,66 @@ func (s *Server) handleCreateTrail(w http.ResponseWriter, r *http.Request) {
 	op.created(w, r.Context(), trail)
 }
 
-// handleAdmissionValidate is the Kubernetes ValidatingAdmissionWebhook entry
-// point. It denies Pods whose image digests are unregistered (shadow) or
+// handleAdmissionValidate is the legacy tokenless Kubernetes
+// ValidatingAdmissionWebhook entry point (see reviewAdmission).
+// Once FIDES_ADMISSION_TOKEN is set, only the token route answers.
+func (s *Server) handleAdmissionValidate(w http.ResponseWriter, r *http.Request) {
+	if _, set := admissionToken(); set {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	s.reviewAdmission(w, r)
+}
+
+// minAdmissionTokenLen is the shortest FIDES_ADMISSION_TOKEN the token route accepts.
+const minAdmissionTokenLen = 32
+
+// admissionToken returns the configured webhook path token. set is false when
+// FIDES_ADMISSION_TOKEN is empty; a token shorter than minAdmissionTokenLen is
+// set but unusable and returned as "".
+func admissionToken() (token string, set bool) {
+	token = os.Getenv("FIDES_ADMISSION_TOKEN")
+	if token == "" {
+		return "", false
+	}
+	if utf8.RuneCountInString(token) < minAdmissionTokenLen {
+		return "", true
+	}
+	return token, true
+}
+
+// WarnAdmissionConfig logs admission webhook misconfiguration at startup. It
+// never refuses to start and never prints the token.
+func WarnAdmissionConfig() {
+	_, orgErr := uuid.Parse(os.Getenv("FIDES_ADMISSION_ORG_ID"))
+	if orgErr != nil && admission.Mode(os.Getenv("FIDES_ADMISSION_MODE")) == admission.ModeEnforce {
+		log.Print("admission: FIDES_ADMISSION_MODE=enforce but FIDES_ADMISSION_ORG_ID is not a valid tenant; the webhook is denying every review")
+	}
+	switch tok, set := admissionToken(); {
+	case !set:
+		log.Print("admission: FIDES_ADMISSION_TOKEN is not set; the webhook endpoint is unauthenticated")
+	case tok == "":
+		log.Printf("admission: FIDES_ADMISSION_TOKEN is shorter than %d characters; the webhook refuses every request", minAdmissionTokenLen)
+	}
+}
+
+// handleAdmissionValidateToken is the webhook entry point authenticated by a
+// path token. Checked before the body is read or the database is touched; a
+// mismatch is an empty 404 so the route reveals nothing.
+func (s *Server) handleAdmissionValidateToken(w http.ResponseWriter, r *http.Request) {
+	tok, _ := admissionToken()
+	got, want := sha256.Sum256([]byte(r.PathValue("token"))), sha256.Sum256([]byte(tok))
+	if tok == "" || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	s.reviewAdmission(w, r)
+}
+
+// reviewAdmission denies Pods whose image digests are unregistered (shadow) or
 // non-compliant in Fides. Tenant from FIDES_ADMISSION_ORG_ID; mode from
 // FIDES_ADMISSION_MODE ("enforce" denies, default "audit" warns only).
-func (s *Server) handleAdmissionValidate(w http.ResponseWriter, r *http.Request) {
+func (s *Server) reviewAdmission(w http.ResponseWriter, r *http.Request) {
 	var review admission.AdmissionReview
 	if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
 		badRequest(w, err)
@@ -768,18 +828,24 @@ func (s *Server) handleAdmissionValidate(w http.ResponseWriter, r *http.Request)
 		})
 	}
 
-	orgID, err := uuid.Parse(os.Getenv("FIDES_ADMISSION_ORG_ID"))
-	if err != nil {
-		// Misconfiguration must not break the cluster: allow with a warning.
-		// (Use the webhook's failurePolicy for hard availability guarantees.)
-		writeReview(&admission.AdmissionResponse{UID: uid, Allowed: true,
-			Warnings: []string{"Fides admission: FIDES_ADMISSION_ORG_ID not configured; allowing"}})
-		return
-	}
-
 	mode := admission.Mode(os.Getenv("FIDES_ADMISSION_MODE"))
 	if mode != admission.ModeEnforce {
 		mode = admission.ModeAudit // safe default
+	}
+
+	orgID, err := uuid.Parse(os.Getenv("FIDES_ADMISSION_ORG_ID"))
+	if err != nil {
+		if mode == admission.ModeEnforce {
+			// Deny, not an HTTP error: failurePolicy: Ignore would turn an error into "allow".
+			const msg = "Fides admission: FIDES_ADMISSION_ORG_ID not configured; denying (enforce mode)"
+			log.Print(msg)
+			writeReview(&admission.AdmissionResponse{UID: uid, Allowed: false, Status: &admission.Status{Message: msg}})
+			return
+		}
+		// Audit mode must not break the cluster: allow with a warning.
+		writeReview(&admission.AdmissionResponse{UID: uid, Allowed: true,
+			Warnings: []string{"Fides admission: FIDES_ADMISSION_ORG_ID not configured; allowing"}})
+		return
 	}
 
 	rv := &admission.Reviewer{Checker: admission.NewDBChecker(s.DB), Mode: mode}

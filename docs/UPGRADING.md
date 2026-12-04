@@ -7,6 +7,43 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Admission webhook
+
+- **Enforce mode now denies when the tenant is missing.** With
+  `FIDES_ADMISSION_MODE=enforce` and an empty or invalid `FIDES_ADMISSION_ORG_ID`,
+  the webhook denies every Pod instead of allowing it, and the server logs a
+  warning at startup. Audit mode still allows; its warning is returned in each
+  admission response, not logged at startup.
+- **Optional caller token.** Set `FIDES_ADMISSION_TOKEN` (at least 32 random
+  characters, e.g. `openssl rand -hex 32`) and point the webhook at
+  `/api/v1/admission/validate/<token>`. A wrong token gets an empty 404. Once
+  the token is set, the tokenless `/api/v1/admission/validate` also returns 404.
+  A token shorter than 32 characters makes the webhook refuse every request.
+  While the token is unset the tokenless path works as before, and the server
+  warns at startup that it is unauthenticated. A later release will require the
+  token.
+- **Cutover.** Setting the token and repointing the webhook can't be atomic
+  across a rolling update. Requests that reach a replica expecting the other
+  path get 404, and the webhook's `failurePolicy` decides them: `Ignore` admits
+  the Pod without a verdict, `Fail` rejects the create. A controller may try
+  again on its next reconcile, but a Pod created directly stays absent until
+  its caller resubmits it. Do the change in a quiet window, watch the API
+  server's webhook errors, and resubmit any creates that failed. To roll
+  back, reverse the order: point the webhook at the tokenless path, then unset
+  the token.
+- Keep the webhook on the in-cluster service, not an ingress: ingress and load
+  balancer access logs would record the token. The reference manifest
+  `kubernetes/admission-webhook.example.yaml` includes a NetworkPolicy example.
+- **Where the token can still appear.** When the API server can't reach Fides
+  (TLS failure, timeout, connection refused), Kubernetes puts the full webhook
+  URL, token included, in its error text. That text goes to the API server
+  logs (on EKS, the control-plane logs if enabled) and, with
+  `failurePolicy: Fail`, back to whoever created the Pod. Fides can't redact
+  it: the error is produced before the request arrives. The token only guards
+  admission verdicts, but treat it as exposed after any webhook outage: rotate
+  it with the cutover steps above, and restrict who can read control-plane
+  logs.
+
 ## Attestation evidence commitments
 
 Apply migration `0034_attestation_evidence_commitments.sql` before starting

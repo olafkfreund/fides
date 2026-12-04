@@ -115,7 +115,8 @@ as `--secret-path` references resolved by `SECRETS_PROVIDER`.
 | Variable | Purpose |
 |---|---|
 | `FIDES_ADMISSION_MODE` | Admission behavior, e.g. enforce vs audit |
-| `FIDES_ADMISSION_ORG_ID` | Org (tenant) the admission webhook evaluates against |
+| `FIDES_ADMISSION_ORG_ID` | Org (tenant) the admission webhook evaluates against. If invalid, enforce mode denies every Pod; audit mode allows with a warning |
+| `FIDES_ADMISSION_TOKEN` | Path token for `POST /api/v1/admission/validate/<token>` (at least 32 characters). Once set, the tokenless path returns 404. Unset: tokenless path works, startup warning |
 
 ## MCP
 
