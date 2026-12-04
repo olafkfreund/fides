@@ -52,11 +52,16 @@ All steps are sequential and small, so the manager does them; there is no
    - `Dockerfile.reporter:25`: the same two lines immediately above
      `RUN apk upgrade --no-cache && apk add --no-cache ca-certificates`.
 
-   Verify: build `Dockerfile.reporter` (the smaller one) three times with
-   `docker buildx build --progress=plain --build-arg APK_REFRESH=<v>`,
-   using `v` = `a`, `a`, `b`. The second build shows the `apk upgrade` step
-   `CACHED`. The third re-runs it, and the builder stage's `go build`
-   stays `CACHED`.
+   Verify, for each Dockerfile (server first, then reporter), on the same
+   builder with unchanged source: run
+   `docker buildx build --progress=plain -f <file> --build-arg APK_REFRESH=<v> .`
+   three times with fresh values `A`, `A`, `B` (use values unique to this
+   session, e.g. `566-<epoch>-1`, `566-<epoch>-1`, `566-<epoch>-2`).
+   - The second build shows the `apk upgrade` step `CACHED`.
+   - The third re-runs it.
+   - In the third build, the earlier-stage steps (the server's portal
+     `npm ci`/`npm run build` and Go `go build`; the reporter's `go build`)
+     stay `CACHED`.
 
    Then run `docker build -f Dockerfile.server .` once with no arg, to show
    that an unset arg still builds.
@@ -98,19 +103,25 @@ All steps are sequential and small, so the manager does them; there is no
 
 1. On main, the `Publish images to GHCR` run for the merge commit:
    - shows `RUN apk upgrade` executing (not `CACHED`) for both images;
-   - passes Trivy.
-2. Re-run that workflow once. `apk upgrade` executes again, and the
-   portal/builder steps are `CACHED`, which shows the cache is still in use.
+   - passes Trivy on the pushed digest for both images.
+2. Re-run that workflow once. `apk upgrade` executes again for both images,
+   and Trivy passes. Earlier-stage cache hits are not required here: both
+   matrix images share the default GHA cache scope and can evict each
+   other's entries. The local step-1 check is the proof that earlier stages
+   stay cached.
 3. No deploy action is needed. The sarc-aws deploy builds from scratch and
    is unaffected.
 
 ## Tests
 
 ```bash
-docker buildx build --progress=plain -f Dockerfile.reporter --build-arg APK_REFRESH=a .   # apk upgrade runs (or cached from a prior a)
-docker buildx build --progress=plain -f Dockerfile.reporter --build-arg APK_REFRESH=a .   # apk upgrade CACHED
-docker buildx build --progress=plain -f Dockerfile.reporter --build-arg APK_REFRESH=b .   # apk upgrade runs; go build CACHED
-docker build -f Dockerfile.server .                                                        # builds with the arg unset
+e=$(date +%s)
+for f in Dockerfile.server Dockerfile.reporter; do
+  docker buildx build --progress=plain -f $f --build-arg APK_REFRESH=566-$e-1 .  # apk upgrade runs
+  docker buildx build --progress=plain -f $f --build-arg APK_REFRESH=566-$e-1 .  # apk upgrade CACHED
+  docker buildx build --progress=plain -f $f --build-arg APK_REFRESH=566-$e-2 .  # apk upgrade runs; npm/go build CACHED
+done
+docker build -f Dockerfile.server .                                               # builds with the arg unset
 actionlint .github/workflows/publish-ghcr.yml                                              # no output
 ```
 
@@ -133,4 +144,6 @@ None yet.
 
 ## Review triage
 
-None yet.
+- codex r1: 2 findings
+- codex r1 F1 [blocker] plan omits the spec's three-build cache check on Dockerfile.server (only reporter tested) => fixed (step 1 verify and Tests now run the A/A/B sequence on both Dockerfiles, server first)
+- codex r1 F2 post-merge step 2 required CI earlier-stage cache hits that the shared default GHA cache scope cannot guarantee => fixed (post-merge now requires apk upgrade to execute and Trivy to pass on both attempts; earlier-stage reuse is proven locally)
