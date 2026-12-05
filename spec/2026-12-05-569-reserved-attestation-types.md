@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 569
 intent: intent/2026-12-05-569-reserved-attestation-types.md
 ---
