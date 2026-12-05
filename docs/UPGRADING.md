@@ -24,6 +24,10 @@ change gate.
 | `servicenow-change` | Recorded by the ServiceNow change integration |
 | `cra.submission` | Recorded when a CRA filing is submitted |
 
+A report with an empty `type_name` whose `name` is one of these types is
+refused too, because the ServiceNow GRC sink matches controls on the name
+when the type is empty.
+
 `slsa-provenance` is not reserved: `fides attest slsa` still posts it.
 
 Existing rows are not changed. To find v2 ledger rows of these types that
@@ -42,7 +46,8 @@ Only v2 rows can be classified this way: rows written before ledger v2
 
 LLM assessments now record the provider and model that actually ran
 (`ollama`, `llamacpp`, `gemini`), instead of `local`/`llama3` for every
-assessment. llama.cpp's model is recorded as `unspecified`.
+assessment. llama.cpp's model is recorded as `unspecified`, and a model
+name longer than 100 characters is cut to fit the column.
 
 ## Admission webhook
 

@@ -288,6 +288,11 @@ real model name.
 - Step 4: the `cli-reference.md` note is on the generic `fides attest --type <t>` row (line 27, `docs/` and `web/`), not near line 149. That row is where a user picks a type; line 149 is the framework catalog list.
 - Step 1: `servicenow_handlers.go` also uses `ServiceNowChangeAttestationType` in its compliance lookup (line 220) and its event payload (line 243), not only the `TypeName` field. The plan's "replace every non-test use" covers this; recorded for clarity.
 
+- Diff review r1 F1: the reserved check uses `effectiveAttestationType(type_name, name)` (the name when the type is empty), because the ServiceNow GRC sink (`pkg/servicenow/grc.go:98-102`) matches controls on the name when the type is empty. The check stays at the ingest boundary rather than changing `pkg/servicenow`, which keeps it in the plan's files.
+- Diff review r1 F2: the model name is cut to 100 characters (`assessmentModel` in `reserved_types.go`) to fit `llm_assessments.model_name VARCHAR(100)`.
+- Diff review r1 F3: the principal label is logged with `%q`.
+- The goroutine uses a captured `llm := s.LLM`, as the plan's "read once" intended.
+
 ## Evidence
 
 - 1: pkg/api/reserved_types.go
@@ -308,6 +313,7 @@ real model name.
 - 4: docs/UPGRADING.md
 - 4: `go test ./pkg/api -run 'OpenAPI|Documented|Swagger' -count=1` → ok (TestOpenAPIDocumentIsValidJSON, TestEveryDocumentedPathIsRegistered, TestEveryRouteIsDocumented, TestSwaggerJSONValid)
 - 4: `bash scripts/check-docs-web-parity.sh` → "docs/ and web/ document the same sections.", exit 0
+- review fixes: `go test ./pkg/api -run 'Reserved|PrincipalLabel|AssessmentModel' -count=1 -v` → PASS incl. TestReportAttestationReservedNameWithEmptyType, TestReservedRejectionLogQuotesPrincipal, TestAssessmentModelFitsColumn; `go test -p 1 ./pkg/api -run '^(TestIntegrationReservedTypes|TestIntegrationLLMAssessmentRecordsModel)$' -count=1 -v` → both PASS (ledger v2 pinned; total trail count unchanged after the 403; exactly one SoD row)
 - all: `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` → all ok; CI integration command (`go test -p 1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v`) → all ok, no FAIL/SKIP; `gosec -severity medium -confidence high -exclude-dir=.devenv ./...` → 0 issues
 
 ## Review triage
@@ -318,3 +324,9 @@ real model name.
 - codex r1 F3 the allowed-type unit test relied on an unclear nil-DB failure => fixed (plan: assert exact `400 invalid trail_id`, plus a 401-before-403 test)
 - codex r1 F4 step 2 used a name CI's `-run 'Integration|EndToEnd'` would not select and allowed the SLSA post to fail => fixed (plan: `TestIntegrationReservedTypes`, SLSA must be 201, `signed_by` JSON types asserted there)
 - codex r1 F5 step 4 omitted the skill reference and cli-reference, which describe SoD recording => fixed (plan: five-name note in `commands.md` and `docs/`+`web/` `cli-reference.md`)
+- codex-diff r1: 5 findings
+- codex-diff r1 F1 [blocker] an empty type_name with a reserved name passes the check, and the ServiceNow GRC sink then matches controls on the name, filing a control test for a reserved type => fixed (effective-type check at ingest, TestReportAttestationReservedNameWithEmptyType, UPGRADING note)
+- codex-diff r1 F2 a long AI_MODEL overflows llm_assessments.model_name VARCHAR(100) and loses the assessment => fixed (assessmentModel cuts to 100 characters, rune-safe; TestAssessmentModelFitsColumn)
+- codex-diff r1 F3 a session email with a line break splits the rejection log line => fixed (principal logged with %q; TestReservedRejectionLogQuotesPrincipal)
+- codex-diff r1 F4 the integration test fails under FIDES_LEDGER_EVIDENCE_V2=false => fixed (test pins it to true)
+- codex-diff r1 F5 the integration test did not assert the total trail count or exactly one SoD row => fixed (countTrailAttestations before/after; SoD count == 1)

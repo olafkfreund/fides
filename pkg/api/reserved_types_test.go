@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"fides/pkg/ai"
 	"fides/pkg/auth"
 )
 
@@ -166,5 +167,44 @@ func TestReservedConstantsMatchWriters(t *testing.T) {
 		if !isReservedAttestationType(w) {
 			t.Errorf("%q is not reserved", w)
 		}
+	}
+}
+
+// An empty type_name falls back to the name in the GRC sink's control
+// matching, so a reserved name with no type is reserved too.
+func TestReportAttestationReservedNameWithEmptyType(t *testing.T) {
+	p := &auth.Principal{OrgID: uuid.New(), Role: auth.RoleWriter, Kind: "service", KeyID: uuid.New()}
+	body := `{"trail_id":"` + uuid.NewString() + `","name":"segregation-of-duties","type_name":"","payload":"{}"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/attestations", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	newTestServer().handleReportAttestation(rec, withPrincipal(req, p))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("empty type with reserved name: %d %s, want 403", rec.Code, rec.Body.String())
+	}
+}
+
+// A session email with a line break must not split the audit line.
+func TestReservedRejectionLogQuotesPrincipal(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	p := &auth.Principal{OrgID: uuid.New(), Role: auth.RoleWriter, Kind: "session", Email: "a@b\ninjected line"}
+	newTestServer().handleReportAttestation(httptest.NewRecorder(),
+		withPrincipal(reservedRequest(t, SegregationOfDutiesAttestationType, uuid.NewString(), false), p))
+	if n := strings.Count(strings.TrimRight(buf.String(), "\n"), "\n"); n != 0 {
+		t.Fatalf("log line was split (%d breaks): %q", n, buf.String())
+	}
+}
+
+func TestAssessmentModelFitsColumn(t *testing.T) {
+	long := strings.Repeat("é", 150)
+	_, m := assessmentModel(ai.NewOllamaClient("http://x", long))
+	if n := len([]rune(m)); n != 100 {
+		t.Fatalf("model has %d characters, want 100", n)
+	}
+	if p, m := assessmentModel(ai.NewLlamaCppClient("http://x")); p != "llamacpp" || m != "unspecified" {
+		t.Fatalf("llama.cpp: %q %q, want llamacpp unspecified", p, m)
 	}
 }

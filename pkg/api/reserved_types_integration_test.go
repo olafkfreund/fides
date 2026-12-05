@@ -52,16 +52,28 @@ func countAttestations(t *testing.T, f *routeAuthFixture, typeName string) int {
 	return n
 }
 
+func countTrailAttestations(t *testing.T, f *routeAuthFixture) int {
+	t.Helper()
+	var n int
+	if err := f.pool.QueryRow(`SELECT count(*) FROM attestations WHERE trail_id = $1`, f.own["trail"]).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestIntegrationReservedTypes(t *testing.T) {
+	// The signed_by check below reads ledger v2 evidence inputs.
+	t.Setenv("FIDES_LEDGER_EVIDENCE_V2", "true")
 	f := newRouteAuthFixture(t)
 	token := writerKey(t, f)
 
 	// A Writer key cannot forge server evidence, and nothing is written.
+	before := countTrailAttestations(t, f)
 	if rec := postAttestationAs(t, f, token, SegregationOfDutiesAttestationType); rec.Code != http.StatusForbidden {
 		t.Fatalf("Writer posting %s: %d %s, want 403", SegregationOfDutiesAttestationType, rec.Code, rec.Body.String())
 	}
-	if n := countAttestations(t, f, SegregationOfDutiesAttestationType); n != 0 {
-		t.Fatalf("rejected request wrote %d segregation-of-duties rows", n)
+	if after := countTrailAttestations(t, f); after != before {
+		t.Fatalf("rejected request changed the trail: %d attestations before, %d after", before, after)
 	}
 
 	// The server's own SoD path still records on the same trail. A committer
@@ -72,6 +84,9 @@ func TestIntegrationReservedTypes(t *testing.T) {
 	if _, err := f.server.recordSegregationOfDutiesAttestation(context.Background(),
 		uuid.MustParse(f.own["org"]), uuid.MustParse(f.own["trail"])); err != nil {
 		t.Fatalf("server SoD path: %v", err)
+	}
+	if n := countAttestations(t, f, SegregationOfDutiesAttestationType); n != 1 {
+		t.Fatalf("server SoD path wrote %d segregation-of-duties rows, want 1", n)
 	}
 	var sodHash, sodSigned string
 	if err := f.pool.QueryRow(`SELECT content_hash, COALESCE(jsonb_typeof(evidence_inputs->'signed_by'),'absent')

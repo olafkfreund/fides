@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/google/uuid"
 
+	"fides/pkg/ai"
 	"fides/pkg/auth"
 )
 
@@ -27,6 +28,28 @@ var reservedAttestationTypes = map[string]bool{
 }
 
 func isReservedAttestationType(t string) bool { return reservedAttestationTypes[t] }
+
+// effectiveAttestationType is the type downstream consumers act on: the
+// ServiceNow GRC sink matches controls on the name when type_name is empty.
+func effectiveAttestationType(typeName, name string) string {
+	if typeName != "" {
+		return typeName
+	}
+	return name
+}
+
+// assessmentModel names the LLM for llm_assessments, within its VARCHAR(100)
+// model_name column so a long AI_MODEL cannot make the insert fail.
+func assessmentModel(c ai.LLMClient) (provider, model string) {
+	provider, model = ai.Describe(c)
+	if model == "" {
+		model = "unspecified"
+	}
+	if r := []rune(model); len(r) > 100 { // VARCHAR counts characters, not bytes
+		model = string(r[:100])
+	}
+	return provider, model
+}
 
 // principalLabel names a caller in audit logs without any credential.
 func principalLabel(p *auth.Principal) string {

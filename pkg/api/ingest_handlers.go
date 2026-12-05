@@ -21,7 +21,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 
-	"fides/pkg/ai"
 	"fides/pkg/auth"
 	"fides/pkg/crypto"
 	"fides/pkg/db"
@@ -96,11 +95,12 @@ func (s *Server) handleReportAttestation(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	// Server-only evidence: refuse before any query or write (#569).
-	if isReservedAttestationType(req.TypeName) {
+	// Server-only evidence: refuse before any query or write (#569). An empty
+	// type_name falls back to the name, as the GRC sink's control matching does.
+	if t := effectiveAttestationType(req.TypeName, req.Name); isReservedAttestationType(t) {
 		p, _ := auth.FromContext(r.Context())
-		log.Printf("ingest: rejected reserved attestation type %q (org %s, principal %s)", req.TypeName, callerOrg, principalLabel(p))
-		http.Error(w, fmt.Sprintf("attestation type %q is reserved for the server and cannot be reported", req.TypeName), http.StatusForbidden)
+		log.Printf("ingest: rejected reserved attestation type %q (org %s, principal %q)", t, callerOrg, principalLabel(p))
+		http.Error(w, fmt.Sprintf("attestation type %q is reserved for the server and cannot be reported", t), http.StatusForbidden)
 		return
 	}
 	trailID, err := s.resolveAttestationTrailID(r.Context(), callerOrg, req.TrailID, artifactSHA)
@@ -327,15 +327,12 @@ func (s *Server) handleReportAttestation(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Trigger async LLM Evaluation if provider config exists
-	if s.LLM != nil {
-		provider, model := ai.Describe(s.LLM)
-		if model == "" {
-			model = "unspecified"
-		}
+	if llm := s.LLM; llm != nil {
+		provider, model := assessmentModel(llm)
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 			defer cancel()
-			assessment, score, err := s.LLM.EvaluateAttestation(ctx, attestation.Name, attestation.TypeName, attestation.Payload)
+			assessment, score, err := llm.EvaluateAttestation(ctx, attestation.Name, attestation.TypeName, attestation.Payload)
 			if err != nil {
 				log.Printf("LLM Audit error: %v", err)
 				return
