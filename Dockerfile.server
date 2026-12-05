@@ -80,6 +80,8 @@ FROM alpine:3.23
 # the Trivy gate blocks on fixable HIGH/CRITICAL, taking the fixes that exist at
 # build time is the difference between a green gate and a blocked deploy waiting
 # on someone else's release cadence.
+# Set per publish by publish-ghcr.yml so the gha layer cache cannot pin stale packages (#566).
+ARG APK_REFRESH
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata
 
 WORKDIR /app
