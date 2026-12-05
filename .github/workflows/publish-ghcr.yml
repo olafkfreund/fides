@@ -398,9 +398,10 @@ jobs:
           # content is identical, so the re-dispatch really did publish a
           # different artifact and it should not be filed under the first one.
           #
-          # Push runs keep the bare <sha>-<image> name, so nothing changes for
-          # the path that runs on every merge.
-          TRAIL_NAME: ${{ github.sha }}-${{ matrix.image }}${{ github.event_name == 'workflow_dispatch' && format('-run{0}.{1}', github.run_id, github.run_attempt) || '' }}
+          # Push runs keep the bare <sha>-<image> name on their first attempt.
+          # A re-run of a push run gets the suffix too: it rebuilds the apk layer
+          # (#566), so it publishes a new digest and would collide otherwise (#577).
+          TRAIL_NAME: ${{ github.sha }}-${{ matrix.image }}${{ (github.event_name == 'workflow_dispatch' || github.run_attempt != '1') && format('-run{0}.{1}', github.run_id, github.run_attempt) || '' }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
           IMAGE_NAME: ${{ matrix.image }}
