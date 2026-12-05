@@ -3,7 +3,7 @@ status: draft
 issue: 569
 spec: spec/2026-12-05-569-reserved-attestation-types.md
 tiers:
-  1: "heavy — security: closes forged server evidence on the ingest API"
+  1: "heavy — security: closes forged server evidence on the ingest API; adds the key ID to the principal for audit logs"
   2: "standard — Postgres regression test of the same boundary plus the server SoD path"
   3: "standard — new local helper and one insert change, with a table test"
   4: "light — OpenAPI response entry and docs, checked by existing drift and parity checks"
@@ -14,6 +14,8 @@ files:
   - pkg/api/reserved_types.go
   - pkg/api/reserved_types_test.go
   - pkg/api/reserved_types_integration_test.go
+  - pkg/auth/auth.go
+  - pkg/api/service_accounts.go
   - pkg/api/ingest_handlers.go
   - pkg/api/servicenow_handlers.go
   - pkg/api/branch_protection.go
@@ -24,6 +26,9 @@ files:
   - docs/UPGRADING.md
   - docs/segregation-of-duties.md
   - web/segregation-of-duties.md
+  - docs/cli-reference.md
+  - web/cli-reference.md
+  - .claude/skills/fides/reference/commands.md
   - plan/2026-12-05-569-reserved-attestation-types.md
 dependencies: []
 ---
@@ -41,8 +46,15 @@ Approved decisions from the spec:
   before any database query or upload. A reserved type gets `403` with
   the body
   `attestation type "<t>" is reserved for the server and cannot be reported`.
-- **The log line** has the type, org and principal (kind plus email or
-  user id), never the payload or signature.
+- **The log line** has the type, org and principal, never the payload or
+  signature. To meet the intent's "the key", a service-key principal
+  carries its non-secret key ID, a new `auth.Principal.KeyID` field set
+  at `service_accounts.go:90`. The label is:
+  - `key:<key id>` for a service key;
+  - otherwise the email;
+  - otherwise the user ID;
+  - otherwise `static-token` for the env `FIDES_API_TOKEN` principal.
+- The check covers `cmd/mcp` and offline replay, which both post to this route. The remote MCP server (`pkg/api/mcp_http.go`) has only read tools.
 - Server writers call `appendAttestation` directly and do not change
   behaviour. The three types that are string literals today become named
   constants used by both the writer and the set.
@@ -94,9 +106,17 @@ them all.
      }
      ```
 
-     `principalLabel` returns `p.Email` if set, else `p.UserID.String()`.
-     Use an existing helper if one exists (grep `Email != ""` in
-     `pkg/api`); otherwise add a two-line one in `reserved_types.go`.
+     The format becomes `(org %s, principal %s)` with
+     `principalLabel(p)`, added in `reserved_types.go`. It returns:
+     - `"key:"+p.KeyID.String()` when `p.KeyID != uuid.Nil`;
+     - else `p.Kind+":"+p.Email` when the email is set;
+     - else `p.Kind+":"+p.UserID.String()` when the user ID is not nil;
+     - else `"static-token"`.
+
+     `pkg/auth/auth.go:41`: add `KeyID uuid.UUID` to `Principal`, with a
+     one-line comment: the service-account key's ID, non-secret, for
+     audit logs. `pkg/api/service_accounts.go:90`: set `KeyID: keyID`.
+     Nothing else reads it.
    - Tests, in new `pkg/api/reserved_types_test.go` (a plain unit test,
      with `newTestServer()` and a nil DB):
      - **`TestReportAttestationRejectsReservedTypes`:** a table over the
@@ -105,16 +125,20 @@ them all.
        a Writer principal. Expect `403`, a body containing the type, and
        no panic. The nil DB proves no query ran.
      - **`TestReportAttestationReservedCheckIsExact`:**
-       `Segregation-Of-Duties` and `slsa-provenance` are not rejected by
-       this check. Assert only that the status is not 403. The request
-       then fails later on the nil DB; recover or stop at the trail
-       lookup, whichever the handler does. If the nil DB panics, use a
-       request that returns 400 before any DB access, such as an invalid
-       payload JSON. Check `ingest_handlers.go:184` and order the request
-       so the reserved check is passed and the payload check returns 400.
+       `Segregation-Of-Duties` and `slsa-provenance` pass the check.
+       Send a valid JSON body with an authenticated principal and
+       `trail_id: "not-a-uuid"`, and assert exactly
+       `400 invalid trail_id`. Trail parsing in
+       `resolveAttestationTrailID` (`ingest_handlers.go:353`) rejects it
+       before any DB access.
+     - **`TestReportAttestationReservedNeedsAuthFirst`:** a well-formed
+       reserved request with no principal → `401`, not `403`.
      - **`TestReservedRejectionLog`:** capture `log` output with
-       `log.SetOutput` and assert it contains the type, org and
-       principal, and not a sentinel string placed in the payload.
+       `log.SetOutput`. Use two service principals with different
+       `KeyID`s in the same org: their lines must differ and contain
+       `key:<id>`. Each line contains the type and org, and not a
+       sentinel string placed in the payload or signature.
+     - **`TestPrincipalLabel`:** the four label cases.
      - **`TestReservedConstantsMatchWriters`:** the set contains exactly
        the five names.
 
@@ -131,24 +155,29 @@ them all.
      that order.
    - Never log `req.Payload`, `req.Signature` or `req.SignedBy`.
 
-2. Postgres integration test, in new
-   `pkg/api/reserved_types_integration_test.go` (same build tag and
-   `FIDES_TEST_DB_DSN` skip pattern as `attestation_chain_integration_test.go`):
-   - Create an org and a trail.
+2. Postgres integration test `TestIntegrationReservedTypes`, in new
+   `pkg/api/reserved_types_integration_test.go`. It has no build tag;
+   use the same `FIDES_TEST_DB_DSN` skip pattern as
+   `attestation_chain_integration_test.go`. CI selects it by name with
+   `-run 'Integration|EndToEnd'` (`go-build.yml:219`).
+   - Create an org, a Writer service account key and a trail.
    - Through the real router (`s.Routes()`), post `segregation-of-duties`
-     with a Writer API key → 403. The trail's attestation count is
+     with the Writer key → 403. The trail's attestation count is
      unchanged.
-   - Then run the server's own SoD path on the same trail (the function
-     at `sod.go:119`, or record an approval via `approvals.go` as the
-     existing SoD integration test does; reuse its setup). Exactly one
+   - Run the server's own SoD path on the same trail (`sod.go:124`, or
+     record an approval via `approvals.go` as the existing SoD
+     integration test does; reuse its setup). Exactly one
      `segregation-of-duties` row exists, with `content_hash` set.
-   - Post `slsa-provenance` with the same key → not 403. It succeeds or
-     fails for unrelated validation, but is never rejected as reserved.
+   - Post a valid `slsa-provenance` report with the same key → exactly
+     `201`.
+   - With both rows present, assert
+     `jsonb_typeof(evidence_inputs->'signed_by')`: `'null'` for the
+     server SoD row and `'string'` for the ingest SLSA row. This is the
+     check step 4's UPGRADING query relies on.
 
-   Verify: the CI integration command
-   (`go test -tags integration ./pkg/api -run ReservedTypes -count=1`
-   with `FIDES_TEST_DB_DSN`; copy the exact tags and flags from
-   `.github/workflows/go-build.yml`) passes.
+   Verify, with `FIDES_TEST_DB_DSN` exported:
+   `go test -p 1 ./pkg/api -run '^TestIntegrationReservedTypes$' -count=1 -v`
+   → `--- PASS: TestIntegrationReservedTypes`, not `SKIP`.
    Deps: 1.
    Traps:
    - Run the packages with `-p 1` locally. Parallel packages sharing one
@@ -167,9 +196,23 @@ them all.
      of `"local", "llama3"`.
    - Test: new `pkg/ai/describe_test.go`, a table test with the three
      constructors and a fake type.
+   - Persistence test: `TestIntegrationLLMAssessmentRecordsModel`, in
+     `pkg/api/reserved_types_integration_test.go` next to step 2's
+     fixtures.
+     - Set `s.LLM` to a fake whose `EvaluateAttestation` returns a fixed
+       assessment and score. It is not an Ollama, llama.cpp or Gemini
+       type, so `Describe` returns `unknown`, `""`.
+     - Post a valid attestation (`junit`) → `201`.
+     - Poll `llm_assessments` for that attestation ID, with a 10 s
+       deadline.
+     - Assert `model_provider = 'unknown'` and
+       `model_name = 'unspecified'`.
 
-   Verify: `go test ./pkg/ai -run Describe -count=1` passes, and
-   `grep -n '"llama3"' pkg/api/ingest_handlers.go` finds nothing.
+   Verify:
+   - `go test ./pkg/ai -run Describe -count=1` passes;
+   - `go test -p 1 ./pkg/api -run '^TestIntegrationLLMAssessmentRecordsModel$' -count=1 -v`
+     → PASS, not SKIP;
+   - `grep -n '"llama3"' pkg/api/ingest_handlers.go` finds nothing.
    Deps: none (independent, but done in order by the manager).
    Traps:
    - Do not change the `LLMClient` interface; other implementations and
@@ -197,6 +240,12 @@ them all.
      one sentence after the opening paragraph, in both copies
      identically: the attestation is computed by the server only, and
      `POST /api/v1/attestations` rejects this type with 403.
+   - `docs/cli-reference.md` and `web/cli-reference.md`, near line 149
+     where attestation types are described: one note naming all five
+     reserved types and the 403, identical in both copies.
+   - `.claude/skills/fides/reference/commands.md`, after the
+     `change-gate`/`approve` SoD bullet (~line 223): the same five-name
+     note.
 
    Verify:
    - the OpenAPI drift test and `TestEveryRouteIsDocumented`:
@@ -244,4 +293,9 @@ None yet.
 
 ## Review triage
 
-None yet.
+- codex r1: 5 findings
+- codex r1 F1 [blocker] the rejection log cannot identify the service key (service principals carry no email or user ID) => fixed (plan: `auth.Principal.KeyID` set at `service_accounts.go:90`, `key:<id>` label, two-key log test)
+- codex r1 F2 [blocker] step 3 lacked the spec's persistence test for the assessment insert => fixed (plan: `TestIntegrationLLMAssessmentRecordsModel` with a fake LLM, asserting `unknown`/`unspecified`)
+- codex r1 F3 the allowed-type unit test relied on an unclear nil-DB failure => fixed (plan: assert exact `400 invalid trail_id`, plus a 401-before-403 test)
+- codex r1 F4 step 2 used a name CI's `-run 'Integration|EndToEnd'` would not select and allowed the SLSA post to fail => fixed (plan: `TestIntegrationReservedTypes`, SLSA must be 201, `signed_by` JSON types asserted there)
+- codex r1 F5 step 4 omitted the skill reference and cli-reference, which describe SoD recording => fixed (plan: five-name note in `commands.md` and `docs/`+`web/` `cli-reference.md`)
