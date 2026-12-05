@@ -21,6 +21,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 
+	"fides/pkg/ai"
+	"fides/pkg/auth"
 	"fides/pkg/crypto"
 	"fides/pkg/db"
 	"fides/pkg/events"
@@ -92,6 +94,13 @@ func (s *Server) handleReportAttestation(w http.ResponseWriter, r *http.Request)
 	callerOrg, ok := principalOrg(r)
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	// Server-only evidence: refuse before any query or write (#569).
+	if isReservedAttestationType(req.TypeName) {
+		p, _ := auth.FromContext(r.Context())
+		log.Printf("ingest: rejected reserved attestation type %q (org %s, principal %s)", req.TypeName, callerOrg, principalLabel(p))
+		http.Error(w, fmt.Sprintf("attestation type %q is reserved for the server and cannot be reported", req.TypeName), http.StatusForbidden)
 		return
 	}
 	trailID, err := s.resolveAttestationTrailID(r.Context(), callerOrg, req.TrailID, artifactSHA)
@@ -319,6 +328,10 @@ func (s *Server) handleReportAttestation(w http.ResponseWriter, r *http.Request)
 
 	// Trigger async LLM Evaluation if provider config exists
 	if s.LLM != nil {
+		provider, model := ai.Describe(s.LLM)
+		if model == "" {
+			model = "unspecified"
+		}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 			defer cancel()
@@ -335,7 +348,7 @@ func (s *Server) handleReportAttestation(w http.ResponseWriter, r *http.Request)
 			queryAss := `INSERT INTO llm_assessments (id, attestation_id, model_provider, model_name, prompt_template_version, assessment_raw, compliance_score, findings, created_at)
 			             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
 			werr := db.WithOrgScope(ctx, s.DB, orgID.String(), func(tx *sql.Tx) error {
-				_, e := tx.ExecContext(ctx, queryAss, assID, attestation.ID, "local", "llama3", "v1", assessment, score, "[]", time.Now())
+				_, e := tx.ExecContext(ctx, queryAss, assID, attestation.ID, provider, model, "v1", assessment, score, "[]", time.Now())
 				return e
 			})
 			if werr != nil {

@@ -87,7 +87,7 @@ func (s *Server) authServiceAccountKey(ctx context.Context, token string) *auth.
 		// Best-effort last-used stamp for unscoped keys.
 		_, _ = s.DB.ExecContext(ctx, `UPDATE service_account_keys SET last_used_at = now() WHERE id = $1`, keyID)
 	}
-	return &auth.Principal{OrgID: orgID, Role: role, Kind: "service", ReadOnly: readOnly, MayDelegateApprovals: mayDelegate && !readOnly}
+	return &auth.Principal{OrgID: orgID, Role: role, Kind: "service", ReadOnly: readOnly, MayDelegateApprovals: mayDelegate && !readOnly, KeyID: keyID}
 }
 
 // ----- management handlers (Admin only) -----

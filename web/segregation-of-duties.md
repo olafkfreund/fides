@@ -7,6 +7,9 @@ change management. This guide shows exactly **how each of the three identities
 is supplied** and walks a full worked example that ends in a `compliant: true`
 verdict.
 
+The `segregation-of-duties` attestation is computed by the server only:
+`POST /api/v1/attestations` rejects this type with `403 Forbidden` (#569).
+
 The computed payload (`pkg/api/sod.go`) is shaped like this and is exposed on
 both the change-gate response and the approvals response (see
 [fetch the verdict](#4-fetch-the-change-gate)):

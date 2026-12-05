@@ -285,11 +285,30 @@ real model name.
 
 ## Deviations
 
-None yet.
+- Step 4: the `cli-reference.md` note is on the generic `fides attest --type <t>` row (line 27, `docs/` and `web/`), not near line 149. That row is where a user picks a type; line 149 is the framework catalog list.
+- Step 1: `servicenow_handlers.go` also uses `ServiceNowChangeAttestationType` in its compliance lookup (line 220) and its event payload (line 243), not only the `TypeName` field. The plan's "replace every non-test use" covers this; recorded for clarity.
 
 ## Evidence
 
-None yet.
+- 1: pkg/api/reserved_types.go
+- 1: pkg/api/reserved_types_test.go
+- 1: pkg/api/ingest_handlers.go
+- 1: pkg/auth/auth.go
+- 1: pkg/api/service_accounts.go
+- 1 red: `go test ./pkg/api -run 'Reserved|PrincipalLabel' -count=1` (constants and set present, check absent) → FAIL: `TestReportAttestationRejectsReservedTypes` panicked on the nil DB in `requireTrailInOrg` (`ingest_handlers.go:109`), so a reserved type reached the database
+- 1: `go test ./pkg/api -run 'Reserved|PrincipalLabel' -count=1 -v` → PASS: RejectsReservedTypes, ReservedCheckIsExact, ReservedNeedsAuthFirst, ReservedRejectionLog, PrincipalLabel, ReservedConstantsMatchWriters
+- 2: pkg/api/reserved_types_integration_test.go
+- 2: `go test -p 1 ./pkg/api -run '^TestIntegrationReservedTypes$' -count=1 -v` (postgres:15-alpine) → `--- PASS: TestIntegrationReservedTypes` (Writer key 403 with no row written; server SoD row recorded with content_hash; slsa-provenance 201; signed_by JSON null for server, string for ingest)
+- 3: pkg/ai/ai.go
+- 3: pkg/ai/describe_test.go
+- 3: `go test ./pkg/ai -run Describe -count=1` → ok
+- 3: `go test -p 1 ./pkg/api -run '^TestIntegrationLLMAssessmentRecordsModel$' -count=1 -v` → `--- PASS` (unknown/unspecified recorded)
+- 3: `grep -n '"llama3"' pkg/api/ingest_handlers.go` → no match (exit 1)
+- 4: pkg/api/swagger.go
+- 4: docs/UPGRADING.md
+- 4: `go test ./pkg/api -run 'OpenAPI|Documented|Swagger' -count=1` → ok (TestOpenAPIDocumentIsValidJSON, TestEveryDocumentedPathIsRegistered, TestEveryRouteIsDocumented, TestSwaggerJSONValid)
+- 4: `bash scripts/check-docs-web-parity.sh` → "docs/ and web/ document the same sections.", exit 0
+- all: `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` → all ok; CI integration command (`go test -p 1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v`) → all ok, no FAIL/SKIP; `gosec -severity medium -confidence high -exclude-dir=.devenv ./...` → 0 issues
 
 ## Review triage
 

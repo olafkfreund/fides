@@ -54,6 +54,8 @@ type Principal struct {
 	// off should not also be able to create service accounts and rewrite
 	// controls. Default-deny — false unless explicitly granted.
 	MayDelegateApprovals bool
+	// KeyID is the service-account key's ID (not secret), for audit logs.
+	KeyID uuid.UUID
 }
 
 type ctxKey struct{}

@@ -259,7 +259,7 @@ func (s *Server) appendCRAConfirmation(c *craTx, submission craSubmission) error
 	if err != nil {
 		return err
 	}
-	const evidenceType = "cra.submission"
+	const evidenceType = CRASubmissionAttestationType
 	check, err := s.evaluateAttestationTypeCompliance(c.ctx, c.p.OrgID, evidenceType, string(payload))
 	if err != nil {
 		return err

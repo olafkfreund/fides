@@ -7,6 +7,43 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Reserved attestation types
+
+`POST /api/v1/attestations` now refuses five attestation types with
+`403 Forbidden`, for every caller, Admin included (#569). Only the server
+writes them, from data it checks itself. Before this, a Writer key could
+post them with any payload, and gates and audit packs counted them as
+server evidence, so a forged `segregation-of-duties` verdict passed the
+change gate.
+
+| Type | How it is recorded instead |
+|---|---|
+| `segregation-of-duties` | Computed on each `POST /api/v1/trails/{id}/approvals` and change-gate call |
+| `flag.changed` | `POST /api/v1/flags/changed` (`fides flag record`) |
+| `branch-protection` | `POST /api/v1/verify-branch-protection` (`fides attest branch-protection`) |
+| `servicenow-change` | Recorded by the ServiceNow change integration |
+| `cra.submission` | Recorded when a CRA filing is submitted |
+
+`slsa-provenance` is not reserved: `fides attest slsa` still posts it.
+
+Existing rows are not changed. To find v2 ledger rows of these types that
+came through the ingest API rather than from the server, run:
+
+```sql
+SELECT id, trail_id, type_name, created_at
+FROM attestations
+WHERE type_name IN ('segregation-of-duties','flag.changed','servicenow-change','branch-protection','cra.submission')
+  AND evidence_inputs IS NOT NULL
+  AND jsonb_typeof(evidence_inputs->'signed_by') = 'string';
+```
+
+Only v2 rows can be classified this way: rows written before ledger v2
+(`evidence_inputs IS NULL`) do not record where they came from.
+
+LLM assessments now record the provider and model that actually ran
+(`ollama`, `llamacpp`, `gemini`), instead of `local`/`llama3` for every
+assessment. llama.cpp's model is recorded as `unspecified`.
+
 ## Admission webhook
 
 - **Enforce mode now denies when the tenant is missing.** With
