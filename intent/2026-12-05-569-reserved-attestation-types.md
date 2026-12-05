@@ -67,11 +67,15 @@ misstate which model produced them.
 
 ## Open questions
 
-1. `slsa-provenance` is both fetched by the server (`attest_fetch.go`) and
-   produced by CI pipelines. Is it reserved? My lean: no. Keep it open, and
-   reserve only types whose meaning depends on the server's own checks.
-   The spec checks whether any client or the CLI posts it.
-2. Should an Admin key be allowed to post reserved types, for backfills? My
-   lean: no; backfills go through the server's own paths.
-3. Is the reserved list fixed in code, or configurable per tenant? My lean:
-   fixed in code, so a tenant admin cannot reopen it.
+Resolved by the owner on 2026-12-05 ("use the recommendations"):
+
+1. **`slsa-provenance` is not reserved.** The CLI posts it through the
+   generic ingest API (`fides attest slsa`, `cmd/cli/attest.go:141`). The
+   reserved set is the other five types: `segregation-of-duties`,
+   `flag.changed`, `servicenow-change`, `branch-protection` and
+   `cra.submission`. Each has a server path: `flag.changed` via
+   `POST /api/v1/flags/changed`, `branch-protection` via
+   `POST /api/v1/verify-branch-protection`, and the other three are written
+   by the server itself.
+2. **No Admin exception.** Backfills go through the server's own paths.
+3. **The reserved list is fixed in code,** not configurable per tenant.
