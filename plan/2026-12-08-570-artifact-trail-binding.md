@@ -250,6 +250,19 @@ None yet.
 
 ## Evidence
 
+- 1: pkg/api/artifact_trail_binding_integration_test.go
+- 1: pkg/api/auth_routes_integration_test.go
+- 1: `go test -p 1 ./pkg/api/ -run '^(TestIntegrationArtifactTrailBinding|TestArtifactMutationTenantOwnershipIntegration)$' -count=1 -v -timeout 30m` (unchanged handler, postgres:15-alpine) → FAIL exactly as planned: subtests 3, 4, 5, 6, 8 FAIL (3: got 201 and `denied request wrote to [artifacts integration_events]`; 4: response trail_id nil, stored ""; 6: round 0 two 201s; 8: `admission status = {Registered:true Compliant:true}`), subtests 1, 2, 7 PASS, and TestArtifactMutationTenantOwnershipIntegration FAIL (got 201)
+- 2 red: `go test -p 1 ./pkg/api/ -run '^(TestIntegrationArtifactTrailBinding|TestArtifactMutationTenantOwnershipIntegration)$' -count=1 -v -timeout 30m` (before step 2) → FAIL on subtests 3, 4, 5, 6, 8 and the ownership test, as in step 1
+- 2: pkg/api/artifact_handlers.go
+- 2: `go test -p 1 ./pkg/api/ -run '^(TestIntegrationArtifactTrailBinding|TestArtifactMutationTenantOwnershipIntegration)$' -count=3 -v -timeout 30m` → PASS all 8 subtests and the ownership test, 3 of 3 runs (60 race rounds in case 6)
+- 3: pkg/api/swagger.go
+- 3: docs/UPGRADING.md
+- 3: `go test ./pkg/api -run 'OpenAPI|Documented|Swagger' -count=1` → ok; `bash scripts/check-docs-web-parity.sh` → "docs/ and web/ document the same sections."; `grep -c 'artifact is bound to trail' pkg/api/swagger.go` → 1; `grep -n -E '^## (Artifacts stay on their trail|Admission webhook)' docs/UPGRADING.md` → 10 and 17
+- 4: `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` → all ok
+- 4: `go test -p 1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (keyword DSN as in go-build.yml:218) → all 5 packages ok, 689 PASS, no FAIL or SKIP
+- 4: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high -quiet ./...` → rc 0, no issues
+
 ## Review triage
 
 - codex r1: 6 findings

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -77,19 +79,41 @@ func (s *Server) handleReportArtifact(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	} else if count == 0 {
-		result, err := q.ExecContext(r.Context(), `UPDATE artifacts SET trail_id = $1 WHERE sha256 = $2 AND org_id = $3`, artifact.TrailID, artifact.SHA256, artifact.OrgID)
-		if err != nil {
-			internalError(w, err)
-			return
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			internalError(w, err)
-			return
+		// Bind only an unbound digest: a bound one never moves to another trail (#570).
+		if trailID != nil {
+			result, err := q.ExecContext(r.Context(), `UPDATE artifacts SET trail_id = $1 WHERE sha256 = $2 AND org_id = $3 AND trail_id IS NULL`, *trailID, artifact.SHA256, artifact.OrgID)
+			if err != nil {
+				internalError(w, err)
+				return
+			}
+			if count, err = result.RowsAffected(); err != nil {
+				internalError(w, err)
+				return
+			}
 		}
 		if count == 0 {
-			http.Error(w, "artifact could not be registered", http.StatusConflict)
-			return
+			var stored uuid.NullUUID
+			err := q.QueryRowContext(r.Context(), `SELECT trail_id FROM artifacts WHERE sha256 = $1 AND org_id = $2`, artifact.SHA256, artifact.OrgID).Scan(&stored)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				http.Error(w, "artifact could not be registered", http.StatusConflict)
+				return
+			case err != nil:
+				internalError(w, err)
+				return
+			case trailID == nil:
+				artifact.TrailID = nil
+				if stored.Valid {
+					artifact.TrailID = &stored.UUID
+				}
+			case !stored.Valid:
+				// Its trail was deleted between the two statements; a fresh report binds it.
+				http.Error(w, "artifact could not be registered", http.StatusConflict)
+				return
+			case stored.UUID != *trailID:
+				http.Error(w, "artifact is bound to trail "+stored.UUID.String(), http.StatusConflict)
+				return
+			}
 		}
 	}
 
