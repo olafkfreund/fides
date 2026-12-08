@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 579
 intent: intent/2026-12-06-579-impact-running-state.md
 ---
