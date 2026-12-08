@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 570
 spec: spec/2026-12-08-570-artifact-trail-binding.md
 coders:
