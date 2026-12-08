@@ -51,8 +51,11 @@ jobs:
         run: |
           docker build -t app:"$GITHUB_SHA" examples/github-release/app
           echo "DIGEST=$(docker image inspect app:"$GITHUB_SHA" -f '{{ .Id }}' | sed 's/sha256://')" >> "$GITHUB_ENV"
+      # A content-identical rebuild keeps its first trail (#570): skip, don't fail.
       - name: Record artifact provenance
-        run: fides artifact report --trail "$TRAIL_ID" --sha256 "$DIGEST" --name app --type docker
+        run: |
+          out=$(fides artifact report --trail "$TRAIL_ID" --sha256 "$DIGEST" --name app --type docker) \
+            || { echo "$out"; echo "$out" | grep -q 'artifact is bound to trail' || exit 1; }
 
       # 3) Attach evidence the controls require: SBOM, vulnerability scan, authorship.
       - name: SBOM

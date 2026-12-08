@@ -246,7 +246,19 @@ it was live are simply not moved.
 
 ## Deviations
 
-None yet.
+- **Two files outside `files:`** (codex-diff r1 F2):
+  - `examples/github-release/.github/workflows/fides-release.yml`
+  - `examples/gitlab-release/.gitlab-ci.yml`
+
+  Both report `docker image inspect .Id`, a config digest that a cached,
+  content-identical rebuild keeps. So under D1 most commits that don't
+  touch `app/` would fail at `fides artifact report`. The report step now
+  prints the CLI output and continues only when it contains
+  `artifact is bound to trail`; any other failure still exits 1. That is
+  the owner's option (a): "the pipeline skips the report". The later
+  `fides attest … --trail "$TRAIL_ID" --artifact-sha` steps are unchanged:
+  ingest checks only that the digest is the caller's
+  (`ingest_handlers.go:116`).
 
 ## Evidence
 
@@ -261,6 +273,7 @@ None yet.
 - 3: `go test ./pkg/api -run 'OpenAPI|Documented|Swagger' -count=1` → ok; `bash scripts/check-docs-web-parity.sh` → "docs/ and web/ document the same sections."; `grep -c 'artifact is bound to trail' pkg/api/swagger.go` → 1; `grep -n -E '^## (Artifacts stay on their trail|Admission webhook)' docs/UPGRADING.md` → 10 and 17
 - 4: `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` → all ok
 - 4: `go test -p 1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (keyword DSN as in go-build.yml:218) → all 5 packages ok, 689 PASS, no FAIL or SKIP
+- deviation: `actionlint examples/github-release/.github/workflows/fides-release.yml` → rc 0; `yq -e .` on both examples → ok; the report snippet run under `sh` with a stub `fides` → rc 0 for a "bound to trail" 409, rc 1 for a 500, rc 0 on success
 - 4: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high -quiet ./...` → rc 0, no issues
 
 ## Review triage
@@ -272,3 +285,6 @@ None yet.
 - codex r1 F4 the red list omitted case 5; the timeout was not in the command => fixed (plan: red cases 3, 4, 5, 6, 8; `-timeout 30m`)
 - codex r1 F5 the zero-row path missed a concurrent trail deletion => fixed (plan: generic 409, retryable, with a comment)
 - codex r1 F6 the docs checks pass with both edits absent; the OpenAPI entry requires trail_id despite D3 => fixed (plan: grep checks; `trail_id` dropped from `required`)
+- codex-diff r1: 2 findings
+- codex-diff r1 F1 [blocker] the red run, the green runs and the step 4 gates could not be observed by the reviewer (FIDES_TEST_DB_DSN unset there) => rejected: a gap in the review environment, not in the change. The manager ran each command against postgres:15-alpine and recorded the output in Evidence, and CI's rls-integration job re-runs the integration suite on the PR.
+- codex-diff r1 F2 the shipped GitHub and GitLab release examples fail at `fides artifact report` on a content-identical rebuild => fixed (Deviations: both examples skip a "bound to trail" 409)
