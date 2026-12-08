@@ -57,21 +57,16 @@ func (s *Server) handleCRAIncidents(w http.ResponseWriter, r *http.Request) {
 	// non-suppressed vulnerabilities in the window; aggregated per CVE below. The
 	// environments join is org-scoped (artifacts.sha256 is a global key).
 	rows, err := s.q(r.Context()).QueryContext(r.Context(),
-		`SELECT av.cve_id, av.artifact_sha256, av.severity, av.created_at, e.name
+		`WITH latest AS (`+latestSnapshotsSQL+`)
+		 SELECT av.cve_id, av.artifact_sha256, av.severity, av.created_at, e.name
 		 FROM artifact_vulnerabilities av
-		 LEFT JOIN snapshot_artifacts sa ON sa.artifact_sha256 = av.artifact_sha256 AND sa.stopped_at IS NULL
-		 LEFT JOIN environment_snapshots es ON es.id = sa.snapshot_id
-		 LEFT JOIN environments e ON e.id = es.environment_id AND e.org_id = $1
+		 LEFT JOIN (latest l
+		            JOIN snapshot_artifacts sa ON sa.snapshot_id = l.snapshot_id
+		            JOIN environments e ON e.id = l.environment_id)
+		        ON sa.artifact_sha256 = av.artifact_sha256
 		 WHERE av.org_id = $1
 		   AND av.created_at > now() - make_interval(hours => $2)
-		   AND NOT EXISTS (
-		     SELECT 1 FROM vex_statements vx
-		     WHERE vx.org_id = av.org_id AND vx.cve_id = av.cve_id
-		       AND vx.status = 'not_affected'
-		       AND (vx.product = '' OR vx.product = av.artifact_sha256
-		         OR EXISTS (SELECT 1 FROM sbom_components sc
-		                    WHERE sc.org_id = av.org_id AND sc.artifact_sha256 = av.artifact_sha256
-		                      AND sc.purl <> '' AND sc.purl = vx.product)))
+		   AND NOT EXISTS (`+vexSuppressesArtifact+`)
 		 ORDER BY av.cve_id`, orgID, hours)
 	if err != nil {
 		internalError(w, err)
@@ -138,14 +133,7 @@ func (s *Server) handleCRAIncidents(w http.ResponseWriter, r *http.Request) {
 	if err := s.q(r.Context()).QueryRowContext(r.Context(),
 		`SELECT count(DISTINCT av.cve_id) FROM artifact_vulnerabilities av
 		 WHERE av.org_id = $1 AND av.created_at > now() - make_interval(hours => $2)
-		   AND EXISTS (
-		     SELECT 1 FROM vex_statements vx
-		     WHERE vx.org_id = av.org_id AND vx.cve_id = av.cve_id
-		       AND vx.status = 'not_affected'
-		       AND (vx.product = '' OR vx.product = av.artifact_sha256
-		         OR EXISTS (SELECT 1 FROM sbom_components sc
-		                    WHERE sc.org_id = av.org_id AND sc.artifact_sha256 = av.artifact_sha256
-		                      AND sc.purl <> '' AND sc.purl = vx.product)))`, orgID, hours).Scan(&suppressed); err != nil {
+		   AND EXISTS (`+vexSuppressesArtifact+`)`, orgID, hours).Scan(&suppressed); err != nil {
 		internalError(w, err)
 		return
 	}

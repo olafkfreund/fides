@@ -104,6 +104,17 @@ const vexSuppressesArtifact = `SELECT 1 FROM vex_statements vx
 		                    WHERE sc.org_id = av.org_id AND sc.artifact_sha256 = av.artifact_sha256
 		                      AND sc.purl <> '' AND sc.purl = vx.product))`
 
+// latestSnapshotsSQL selects each live (non-archived) environment's newest
+// snapshot for the org in $1. "Running now" = present in this snapshot (#579).
+// The org filter is the tenant scope for environments: artifacts.sha256 is a
+// global key, so a shared digest can run in other tenants' environments, and
+// there is no RLS backstop on this path.
+const latestSnapshotsSQL = `SELECT DISTINCT ON (es.environment_id) es.environment_id, es.id AS snapshot_id, es.created_at AS snapshot_at
+	FROM environment_snapshots es
+	JOIN environments e ON e.id = es.environment_id
+	WHERE e.org_id = $1 AND NOT e.archived
+	ORDER BY es.environment_id, es.created_at DESC NULLS LAST, es.id DESC`
+
 // handleImpact answers "which artifacts and running environments are affected by
 // CVE-X?", applying VEX not_affected suppression so the result reflects
 // exploitable exposure rather than raw scanner output.
@@ -124,18 +135,23 @@ func (s *Server) handleImpact(w http.ResponseWriter, r *http.Request) {
 	// VEX statement (org-wide product='' or scoped to the artifact sha256), joined
 	// to the environments currently running each artifact.
 	rows, err := s.q(r.Context()).QueryContext(r.Context(),
-		`SELECT av.artifact_sha256, a.name, av.severity,
-		        e.name, e.type, sa.runtime_digest, sa.started_at
-		 FROM artifact_vulnerabilities av
-		 JOIN artifacts a ON a.sha256 = av.artifact_sha256
-		 LEFT JOIN snapshot_artifacts sa ON sa.artifact_sha256 = av.artifact_sha256 AND sa.stopped_at IS NULL
-		 LEFT JOIN environment_snapshots es ON es.id = sa.snapshot_id
-		 -- Scope environments to the caller's org: artifacts.sha256 is a global PK,
-		 -- so a shared image digest can run in other tenants' environments. Without
-		 -- this, the impact query would leak foreign environment names/digests
-		 -- (there is no RLS backstop). Foreign rows resolve e to NULL and are
-		 -- dropped by the nil-env check below.
-		 LEFT JOIN environments e ON e.id = es.environment_id AND e.org_id = av.org_id
+		`WITH latest AS (`+latestSnapshotsSQL+`)
+		 SELECT av.artifact_sha256, a.name, av.severity,
+		        e.name, e.type, sa.runtime_digest, l.snapshot_at,
+		        (SELECT min(sa2.started_at) FROM snapshot_artifacts sa2
+		           JOIN environment_snapshots es2 ON es2.id = sa2.snapshot_id
+		          WHERE es2.environment_id = l.environment_id
+		            AND sa2.runtime_digest = sa.runtime_digest) AS first_seen
+		 -- One row per artifact (its latest scan): duplicate scans would repeat the
+		 -- first_seen lookup per row only to be dropped again in Go.
+		 FROM (SELECT DISTINCT ON (artifact_sha256) * FROM artifact_vulnerabilities
+		        WHERE org_id = $1 AND cve_id = $2
+		        ORDER BY artifact_sha256, created_at DESC NULLS LAST, id DESC) av
+		 JOIN artifacts a ON a.sha256 = av.artifact_sha256 AND a.org_id = av.org_id
+		 LEFT JOIN (latest l
+		            JOIN snapshot_artifacts sa ON sa.snapshot_id = l.snapshot_id
+		            JOIN environments e ON e.id = l.environment_id)
+		        ON sa.artifact_sha256 = av.artifact_sha256
 		 WHERE av.org_id = $1 AND av.cve_id = $2
 		   AND NOT EXISTS (`+vexSuppressesArtifact+`)
 		 ORDER BY a.name, e.name NULLS LAST`, orgID, cve)
@@ -150,32 +166,36 @@ func (s *Server) handleImpact(w http.ResponseWriter, r *http.Request) {
 		Type          string `json:"type"`
 		RuntimeDigest string `json:"runtime_digest"`
 		Since         any    `json:"since"`
+		SnapshotAt    any    `json:"snapshot_at"`
 	}
 	type artifact struct {
 		SHA256       string `json:"artifact_sha256"`
 		Name         string `json:"artifact_name"`
 		Severity     string `json:"severity"`
 		Environments []env  `json:"environments"`
+		seen         map[string]bool
 	}
 	byArtifact := map[string]*artifact{}
 	order := []string{}
 	for rows.Next() {
 		var sha, name, sev string
 		var envName, envType, digest *string
-		var since any
-		if err := rows.Scan(&sha, &name, &sev, &envName, &envType, &digest, &since); err != nil {
+		var since, snapshotAt any
+		if err := rows.Scan(&sha, &name, &sev, &envName, &envType, &digest, &snapshotAt, &since); err != nil {
 			internalError(w, err)
 			return
 		}
 		a, exists := byArtifact[sha]
 		if !exists {
-			a = &artifact{SHA256: sha, Name: name, Severity: sev, Environments: []env{}}
+			a = &artifact{SHA256: sha, Name: name, Severity: sev, Environments: []env{}, seen: map[string]bool{}}
 			byArtifact[sha] = a
 			order = append(order, sha)
 		}
-		if envName != nil {
+		// One row per scan attestation can repeat an environment; list it once.
+		if envName != nil && !a.seen[*envName] {
+			a.seen[*envName] = true
 			a.Environments = append(a.Environments, env{
-				Environment: *envName, Type: derefStr(envType), RuntimeDigest: derefStr(digest), Since: since,
+				Environment: *envName, Type: derefStr(envType), RuntimeDigest: derefStr(digest), Since: since, SnapshotAt: snapshotAt,
 			})
 		}
 	}
