@@ -217,7 +217,7 @@ func (s *Server) handleServiceNowChangeCheck(w http.ResponseWriter, r *http.Requ
 	}
 	payloadJSON, _ := json.Marshal(payload)
 
-	check, err := s.evaluateAttestationTypeCompliance(r.Context(), orgID, "servicenow-change", string(payloadJSON))
+	check, err := s.evaluateAttestationTypeCompliance(r.Context(), orgID, ServiceNowChangeAttestationType, string(payloadJSON))
 	if err != nil {
 		internalError(w, err)
 		return
@@ -229,7 +229,7 @@ func (s *Server) handleServiceNowChangeCheck(w http.ResponseWriter, r *http.Requ
 		ID:               uuid.New(),
 		TrailID:          trailID,
 		Name:             "servicenow-change-check",
-		TypeName:         "servicenow-change",
+		TypeName:         ServiceNowChangeAttestationType,
 		Payload:          string(payloadJSON),
 		IsCompliant:      compliant,
 		ValidationErrors: check.reasons,
@@ -240,7 +240,7 @@ func (s *Server) handleServiceNowChangeCheck(w http.ResponseWriter, r *http.Requ
 
 	if os.Getenv("FIDES_EVENTS_ENABLED") == "true" {
 		_ = events.Enqueue(r.Context(), s.q(r.Context()), orgID, "compliance.evaluated", map[string]any{
-			"trail_id": trailID.String(), "attestation": "servicenow-change", "compliant": compliant,
+			"trail_id": trailID.String(), "attestation": ServiceNowChangeAttestationType, "compliant": compliant,
 		})
 	}
 

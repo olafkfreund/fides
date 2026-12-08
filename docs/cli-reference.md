@@ -24,7 +24,7 @@ non-compliance — previously `1`.)
 |---|---|
 | `fides trail start --flow <id> --trail <name> [--repository --commit --branch --message --committer <email>] [--committed-at <RFC3339>]` | Begin a build trail (`--committer` records commit-metadata identity for segregation-of-duties; `--committed-at`, or auto-derived from `--commit` via git, records the commit timestamp for true code-to-prod DORA lead time) |
 | `fides artifact report --org <id> --trail <id> --sha256 <hex>\|--file <path> --name <n> --type docker` | Register an artifact |
-| `fides attest --trail <id> --name <n> --type <t> --payload <json\|file> [--attachments a,b] [--encrypt]` | Generic attestation |
+| `fides attest --trail <id> --name <n> --type <t> --payload <json\|file> [--attachments a,b] [--encrypt]` | Generic attestation. The server-only types `segregation-of-duties`, `flag.changed`, `servicenow-change`, `branch-protection` and `cra.submission` are rejected with 403 |
 | `fides attestation-type create --name <n> [--schema <file.json>]` | Register a custom attestation type with an optional Draft 2020-12 JSON Schema |
 | `fides attestation-type list` | List the organization's attestation types |
 | `fides attestation-type get\|delete --id <id>` | Inspect or delete an attestation type |
