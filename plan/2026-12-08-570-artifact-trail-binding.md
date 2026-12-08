@@ -48,20 +48,38 @@ Decisions (spec D1–D5):
   `artifact could not be registered`, with nothing about that tenant.
 - **The 201 body** carries the **stored** `trail_id`; the other fields are
   unchanged.
+  - A keyed replay (#526) still returns the response exactly as it was
+    first recorded (`recording_idempotency.go:92-101`), even if the binding
+    was set later. "Stored" therefore means stored when the operation
+    first succeeded.
+  - This is the existing idempotency contract, not a new decision (codex
+    r1 F2).
 - **No** migration, **no** CLI change (the CLI already prints a failed
   report's body, `cmd/cli/recording.go:237`), **no** trigger, and **no**
   `ON CONFLICT DO UPDATE`: under RLS that raises an error on another
   tenant's row, which would be a 500, not D5.
 
 **Resolved spec risk (Fides' own publish re-runs).** `publish-ghcr.yml:135`
-passes `APK_REFRESH=<run_id>-<run_attempt>` into `Dockerfile.server:84-85`,
-so the `RUN apk upgrade … && apk add …` layer is rebuilt on every run. The
-build sets neither `SOURCE_DATE_EPOCH` nor `rewrite-timestamp`
-(`grep -n -i -E 'SOURCE_DATE_EPOCH|rewrite-timestamp'` over the workflow
-and both Dockerfiles finds nothing), so the rebuilt layer carries new file
-mtimes and a new digest. A re-run therefore reports new digests into its
-new trail and does not hit D1. No workflow edit. Post-merge item 2 watches
-the next publish to confirm it.
+passes `APK_REFRESH=<run_id>-<run_attempt>`. Both final stages declare it
+(`Dockerfile.server:84`, `Dockerfile.reporter:26`).
+
+BuildKit writes that value into the image config history of the `RUN`
+step. Evidence from the published images of `origin/main` (`eeca66b`, a
+run attempt 2):
+
+```bash
+docker buildx imagetools inspect ghcr.io/olafkfreund/fides-server:<sha> --format '{{json .Image}}'
+```
+
+shows `RUN |1 APK_REFRESH=47532869644-2 /bin/sh -c apk upgrade …`, and the
+same for `fides-k8s-reporter`.
+
+- A new attempt has a new `APK_REFRESH` value, so its config differs. So
+  do its per-platform manifests, which are the child digests the workflow
+  reports at `:464-472`, and the index that references them.
+- A re-run therefore reports new digests into its new trail and does not
+  hit D1. No workflow edit.
+- Post-merge item 2 confirms it on the next real re-run.
 
 ## Steps
 
@@ -69,10 +87,11 @@ the next publish to confirm it.
    (new): add `TestIntegrationArtifactTrailBinding`, and change the
    expectation of the existing test; then run both against the unchanged
    handler to record red.
-   → verify by `go test -p 1 ./pkg/api/ -run '^(TestIntegrationArtifactTrailBinding|TestArtifactMutationTenantOwnershipIntegration)$' -count=1 -v`
-   with `FIDES_TEST_DB_DSN` set. Expected red: cases 3, 4, 6 and 8 fail,
-   and `TestArtifactMutationTenantOwnershipIntegration` fails on its new
-   409 expectation.
+   → verify by `go test -p 1 ./pkg/api/ -run '^(TestIntegrationArtifactTrailBinding|TestArtifactMutationTenantOwnershipIntegration)$' -count=1 -v -timeout 30m`
+   with `FIDES_TEST_DB_DSN` set. Expected red: cases 3, 4, 5, 6 and 8
+   fail (in case 5, the B→C report gets 201 and stores C), and
+   `TestArtifactMutationTenantOwnershipIntegration` fails on its new 409
+   expectation.
    Deps: none
    Traps:
    - Reuse `newRouteAuthFixture(t)` (`auth_routes_integration_test.go:64`).
@@ -94,13 +113,20 @@ the next publish to confirm it.
      1. A first report into A: 201, stored A.
      2. A into A again, once without a header and once with
         `Idempotency-Key: <uuid>` (build the request by hand; `serveMutation`
-        sets no headers): 201 both times, stored A.
-     3. A digest on A, reported into B: 409, body exactly
-        `artifact is bound to trail <A>`, stored A.
+        sets no headers): 201 both times, stored A. Then send the keyed
+        request again with the same key: 201 with a body byte-identical to
+        its first response (replay contract).
+     3. A digest on A, reported into B: send it with
+        `f.denied(t, "POST /api/v1/artifacts", body, f.sessions[auth.RoleWriter], http.StatusConflict, "artifact is bound to trail "+A)`.
+        That snapshots every table, row versions included, so it also
+        proves that no event, recording row or same-value update was
+        written. `events.Enqueue` writes `integration_events` whatever
+        `FIDES_EVENTS_ENABLED` says (`pkg/events/events.go:65`). Stored A.
      4. A digest on A, reported without `trail_id`: 201, the JSON response's
         `trail_id` equals A, stored A.
      5. A digest inserted directly with `trail_id` NULL, reported into B:
-        201, stored B. Then into C: 409, body names B, stored B.
+        201, stored B. Then into C through `f.denied(...)`, 409, body
+        `artifact is bound to trail <B>`, stored B.
      6. Concurrent: a digest inserted with NULL; two goroutines report it
         into B and C, released together by a closed channel. Exactly one
         201 and one 409; the stored trail is the 201's trail. Repeat 20
@@ -145,9 +171,11 @@ the next publish to confirm it.
         - otherwise (stored valid and different) →
           `http.Error(w, "artifact is bound to trail "+stored.UUID.String(), http.StatusConflict)`
           and return.
-        - Stored NULL with `trailID != nil` cannot happen after step 1's
-          0-row result unless the row went away. Treat it as
-          `artifact could not be registered`.
+        - Stored NULL with `trailID != nil`: only reachable if the bound
+          trail was deleted (`ON DELETE SET NULL`) between the `UPDATE` and
+          the `SELECT`. Return 409 `artifact could not be registered`. That
+          is conservative, and a fresh report then binds it under D4. Put a
+          one-line comment saying so.
      4. Set `artifact.TrailID` to the binding (nil if NULL) before
         `op.created`.
    - Do **not** change the insert, `requireTrailInOrg`, the
@@ -161,7 +189,10 @@ the next publish to confirm it.
    `:490`): add a `"409"` response. Description: `Digest already bound to a
    different trail (body: "artifact is bound to trail <id>"), or registered
    by another tenant (body: "artifact could not be registered").` Follow the
-   shape of the neighbouring responses in that entry.
+   shape of the neighbouring responses in that entry. In the same entry's
+   `"required"` list (`:518-523`), drop `"trail_id"`: D3 makes omission a
+   supported, documented case, and the handler has always accepted it
+   (`artifact_handlers.go:39`).
    `docs/UPGRADING.md`: add a new section at the top, above
    `## Admission webhook` (`:10`), titled `## Artifacts stay on their trail`,
    in four short points:
@@ -174,8 +205,12 @@ the next publish to confirm it.
      should skip the report, or attest against the trail named in the 409.
    - Bindings moved before this release are not detected.
    → verify by
-   `go test ./pkg/api -run 'OpenAPI|Documented|Swagger' -count=1` → ok, and
-   `bash scripts/check-docs-web-parity.sh` → exit 0.
+   `go test ./pkg/api -run 'OpenAPI|Documented|Swagger' -count=1` → ok
+   (JSON validity and route coverage only); `bash scripts/check-docs-web-parity.sh`
+   → exit 0; and, because those do not check content:
+   `grep -c 'artifact is bound to trail' pkg/api/swagger.go` → 1, and
+   `grep -n '^## Artifacts stay on their trail' docs/UPGRADING.md` → one
+   line, above `## Admission webhook`.
    Deps: none
    Traps: `docs/UPGRADING.md` has no `web/` copy, and the parity script
    checks only paired files. Do not edit `web/`, which is build output.
@@ -216,3 +251,11 @@ None yet.
 ## Evidence
 
 ## Review triage
+
+- codex r1: 6 findings
+- codex r1 F1 the publish-re-run risk was closed on an mtime inference, not evidence => fixed (plan: published image history shows the per-attempt `APK_REFRESH` value in the config, for both images)
+- codex r1 F2 a keyed replay returns the trail_id recorded at first success, not the current binding => fixed (plan: replay contract stated; case 2 asserts a byte-identical replay)
+- codex r1 F3 case 3 checked only trail_id, not that the 409 wrote nothing => fixed (plan: cases 3 and 5 use `f.denied`, which snapshots every table)
+- codex r1 F4 the red list omitted case 5; the timeout was not in the command => fixed (plan: red cases 3, 4, 5, 6, 8; `-timeout 30m`)
+- codex r1 F5 the zero-row path missed a concurrent trail deletion => fixed (plan: generic 409, retryable, with a comment)
+- codex r1 F6 the docs checks pass with both edits absent; the OpenAPI entry requires trail_id despite D3 => fixed (plan: grep checks; `trail_id` dropped from `required`)
