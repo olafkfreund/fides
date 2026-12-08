@@ -15,6 +15,7 @@ author: olafkfreund
 - **Duplicates.** The same environment appears once per historical snapshot. Nothing removes the repeats.
 
 This matters because these answers feed decisions with consequences:
+
 - A CRA early-warning assessment ("is the exploited CVE in our running product?").
 - A ServiceNow incident.
 - The upcoming Exposure work (#580), which builds on the same join.

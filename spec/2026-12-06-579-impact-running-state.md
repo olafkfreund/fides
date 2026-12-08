@@ -25,10 +25,10 @@ Add the constant next to `vexSuppressesArtifact`, with the org in `$1`. Exposure
 // latestSnapshotsSQL selects each live (non-archived) environment's newest
 // snapshot for the org in $1. "Running now" = present in this snapshot (#579).
 const latestSnapshotsSQL = `SELECT DISTINCT ON (es.environment_id) es.environment_id, es.id AS snapshot_id, es.created_at AS snapshot_at
-	FROM environment_snapshots es
-	JOIN environments e ON e.id = es.environment_id
-	WHERE e.org_id = $1 AND NOT e.archived
-	ORDER BY es.environment_id, es.created_at DESC NULLS LAST, es.id DESC`
+ FROM environment_snapshots es
+ JOIN environments e ON e.id = es.environment_id
+ WHERE e.org_id = $1 AND NOT e.archived
+ ORDER BY es.environment_id, es.created_at DESC NULLS LAST, es.id DESC`
 ```
 
 The latest snapshot is chosen **before** any artifact rows are joined. A latest snapshot with zero artifacts therefore clears the environment. The archived filter sits inside the CTE, so an archived environment's history cannot leak through an older snapshot.

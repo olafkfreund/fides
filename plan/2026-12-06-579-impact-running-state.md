@@ -29,6 +29,7 @@ dependencies: []
 ## Approved decisions (from the spec)
 
 **Running now.** An artifact is running now in environment E when all three hold:
+
 - it has a `snapshot_artifacts` row in E's **latest** snapshot, which is the newest `environment_snapshots` row for E by `created_at DESC NULLS LAST, id DESC`;
 - `E.archived = false`;
 - `E.org_id` is the caller's org.
@@ -38,11 +39,13 @@ The latest snapshot is chosen **before** artifact rows are joined, so an empty l
 **Shared query.** One shared constant, `latestSnapshotsSQL`, takes the org as `$1`. The name is fixed because #585 reuses it.
 
 **`/impact` response, per environment:**
+
 - `environment`, `type` and `runtime_digest` are unchanged.
 - `since` becomes the **earliest** `started_at` of this **runtime digest** in E, across all of E's snapshots. That includes rows recorded before the artifact was registered: those store `artifact_sha256 = NULL` and keep `runtime_digest`.
 - `snapshot_at` is **new**: E's latest snapshot time.
 
 **Other `/impact` rules:**
+
 - The `artifacts` join adds `a.org_id = av.org_id`, so a foreign artifact name is never shown.
 - Each environment appears once per artifact; de-duplication happens in Go.
 - An artifact with no running environment keeps `environments: []`.
@@ -53,6 +56,7 @@ The latest snapshot is chosen **before** artifact rows are joined, so an empty l
 **Index.** Migration `0035_environment_snapshots_latest_idx.sql` adds an index on `(environment_id, created_at DESC NULLS LAST, id DESC)`.
 
 **Out of scope:**
+
 - `stopped_at` stays unused.
 - No staleness cut-off.
 - VEX semantics (#587).
@@ -76,6 +80,7 @@ The latest snapshot is chosen **before** artifact rows are joined, so an empty l
    **Seeding.** Per case, copy the org/flow/trail/artifact inserts from `pkg/api/impact_integration_test.go:52-55`. Use `runtime_digest = "sha256:" + sha` for the vulnerable artifact, and `"sha256:other-" + <random>` for a replacement.
 
    **Vulnerability rows**, one per attestation, using an attestation insert copied from `:56`:
+
    ```sql
    INSERT INTO artifact_vulnerabilities (org_id, artifact_sha256, attestation_id, cve_id, severity, source)
    VALUES ($1,$2,$3,$4,'CRITICAL','trivy')
@@ -123,18 +128,21 @@ The latest snapshot is chosen **before** artifact rows are joined, so an empty l
 
    Changes:
    - After `vexSuppressesArtifact` (ends at `impact.go:105`), add:
+
      ```go
      // latestSnapshotsSQL selects each live (non-archived) environment's newest
      // snapshot for the org in $1. "Running now" = present in this snapshot (#579).
      // The org filter is the tenant scope for environments: artifacts.sha256 is a
      // global key and there is no RLS backstop on this path.
      const latestSnapshotsSQL = `SELECT DISTINCT ON (es.environment_id) es.environment_id, es.id AS snapshot_id, es.created_at AS snapshot_at
-     	FROM environment_snapshots es
-     	JOIN environments e ON e.id = es.environment_id
-     	WHERE e.org_id = $1 AND NOT e.archived
-     	ORDER BY es.environment_id, es.created_at DESC NULLS LAST, es.id DESC`
+      FROM environment_snapshots es
+      JOIN environments e ON e.id = es.environment_id
+      WHERE e.org_id = $1 AND NOT e.archived
+      ORDER BY es.environment_id, es.created_at DESC NULLS LAST, es.id DESC`
      ```
+
    - Replace the query string at `:127-141` with:
+
      ```sql
      WITH latest AS (` + latestSnapshotsSQL + `)
      SELECT av.artifact_sha256, a.name, av.severity,
@@ -153,6 +161,7 @@ The latest snapshot is chosen **before** artifact rows are joined, so an empty l
        AND NOT EXISTS (` + vexSuppressesArtifact + `)
      ORDER BY a.name, e.name NULLS LAST
      ```
+
      The arguments stay `orgID, cve`.
    - `env` struct (`:148`): add `SnapshotAt any \`json:"snapshot_at"\``.
    - `artifact` struct (`:154`): add the unexported `seen map[string]bool`, and set `seen: map[string]bool{}` where it is created (`:172`).
@@ -168,6 +177,7 @@ The latest snapshot is chosen **before** artifact rows are joined, so an empty l
 
    Changes:
    - Query string at `:60-75` becomes:
+
      ```sql
      WITH latest AS (` + latestSnapshotsSQL + `)
      SELECT av.cve_id, av.artifact_sha256, av.severity, av.created_at, e.name
@@ -181,19 +191,24 @@ The latest snapshot is chosen **before** artifact rows are joined, so an empty l
        AND NOT EXISTS (` + vexSuppressesArtifact + `)
      ORDER BY av.cve_id
      ```
+
    - The suppressed-count query at `:138-148` keeps its `SELECT ... WHERE` and replaces the inline body with `AND EXISTS (` + vexSuppressesArtifact + `)`.
    - The aggregation code is unchanged.
 
 4. `pkg/db/migrations/0035_environment_snapshots_latest_idx.sql` (new):
+
    ```sql
    -- Latest-snapshot lookups (#579) order by (environment_id, created_at DESC NULLS LAST, id DESC).
    CREATE INDEX IF NOT EXISTS idx_environment_snapshots_latest
        ON environment_snapshots (environment_id, created_at DESC NULLS LAST, id DESC);
    ```
+
    → verify by `go test -p 1 ./pkg/db/` passing, and by this query against the test database after `db.Migrate`, which must print the definition with `DESC NULLS LAST`:
+
    ```bash
    psql "$FIDES_TEST_DB_DSN" -tAc "SELECT pg_get_indexdef('idx_environment_snapshots_latest'::regclass)"
    ```
+
    Deps: none
    Traps:
    - Do not edit `schema.sql` or `0001_init.sql`.
