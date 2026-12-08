@@ -242,7 +242,12 @@ docker rm -f fides-pg-test
 
 ## Deviations
 
-None yet.
+- Step 2 (after the Codex diff review r1, F2): the impact query reads `artifact_vulnerabilities` through `SELECT DISTINCT ON (artifact_sha256) ... ORDER BY artifact_sha256, created_at DESC NULLS LAST, id DESC`. Duplicate scans used to repeat the `first_seen` lookup for every row before Go dropped them. The artifact's `severity` is now its latest scan's; before, it came from an arbitrary row. The Go de-duplication stays as a guard.
+- Step 4 (same finding): migration 0035 also creates `idx_snapshot_artifacts_runtime_digest` on `snapshot_artifacts (runtime_digest)`. `first_seen` matches on the runtime digest, which no existing index covers.
+- Measured with `EXPLAIN (ANALYZE, BUFFERS)` on a fixture of 5 environments × 2,000 snapshots × 20 artifacts, with 5 duplicate scans:
+  - 520.5 ms with the `first_seen` subplan running 25 times (before);
+  - 157.7 ms with the index only;
+  - 37.3 ms with the index and de-duplication, the subplan running 5 times.
 
 ## Evidence
 
@@ -255,7 +260,9 @@ None yet.
 - 4: `go test -p 1 ./pkg/db/` → ok; `pg_get_indexdef('idx_environment_snapshots_latest'::regclass)` → `CREATE INDEX ... USING btree (environment_id, created_at DESC NULLS LAST, id DESC)`
 - 4 red: `grep -rn "ON environment_snapshots" schema.sql pkg/db/migrations/` (before 0035) → no index on environment_snapshots
 - 5: `go test ./pkg/api/ -run 'TestEveryRouteIsDocumented|TestEveryDocumentedPathIsRegistered|Swagger'` → PASS; `bash scripts/check-docs-web-parity.sh` → "docs/ and web/ document the same sections."
-- 6: `go build ./... && go vet ./... && go test -p 1 ./...` → all ok; `gosec -exclude-dir=.devenv -severity medium -confidence high ./...` → Issues 0 (exit 1 from local SSA type errors, identical on base ff278bf); `bash scripts/check-docs-web-parity.sh` → ok
+- 6: `go build ./... && go vet ./... && go test -p 1 ./...` → all ok; `gosec -exclude-dir=.devenv -severity medium -confidence high ./...` → Issues 0 (exit 1: local Go 1.27.4 export data v5 is unreadable by gosec's importer, identical on base ff278bf; see the next line for the passing run); `bash scripts/check-docs-web-parity.sh` → ok
+- 6: `GOTOOLCHAIN=go1.26.0 go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high ./...` (the CI-pinned version and the go.mod toolchain) → rc=0, Files 165, Issues 0, no type errors
+- 6: after the deviations: `go build ./... && go vet ./... && go test -p 1 ./...` → all ok; `go test -p 1 -timeout 30m ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd'` → all 5 ok (api 91.4s); fresh-database `pg_indexes` shows both `idx_environment_snapshots_latest` and `idx_snapshot_artifacts_runtime_digest`
 - 6: `go test -p 1 -timeout 30m ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v` → all 5 packages ok (api 92.9s; Postgres 15 with fsync=off — the first run with fsync on hit the default 10m timeout in pkg/api while every test was still progressing)
 
 ## Review triage
@@ -268,3 +275,6 @@ None yet.
 - codex r1 F5 timestamp and empty-list assertions too weak => fixed (exact `since`/`snapshot_at` values; raw `[]` and deployed count checked)
 - codex r1 F6 index `created_at DESC` does not match the query's `DESC NULLS LAST` => fixed (spec and step 4 use NULLS LAST; checked with `pg_get_indexdef`)
 - codex r1 F7 wrong line refs and SQL not self-contained in the plan => fixed (lines corrected; full SQL in steps 2-3)
+- codex-diff r1: 2 findings
+- codex-diff r1 F1 [blocker] the local gosec run exited 1 on SSA type errors, so it is not a passing scan => fixed (the cause is local Go 1.27.4 export data v5; the pinned gosec v2.28.0 under GOTOOLCHAIN=go1.26.0 passes with rc=0 and Issues 0; see Evidence step 6)
+- codex-diff r1 F2 the first_seen lookup repeats per duplicate scan row and has no runtime_digest index => fixed (Deviations: DISTINCT ON per artifact + idx_snapshot_artifacts_runtime_digest; 520 ms → 37 ms)

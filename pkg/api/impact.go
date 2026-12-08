@@ -142,7 +142,11 @@ func (s *Server) handleImpact(w http.ResponseWriter, r *http.Request) {
 		           JOIN environment_snapshots es2 ON es2.id = sa2.snapshot_id
 		          WHERE es2.environment_id = l.environment_id
 		            AND sa2.runtime_digest = sa.runtime_digest) AS first_seen
-		 FROM artifact_vulnerabilities av
+		 -- One row per artifact (its latest scan): duplicate scans would repeat the
+		 -- first_seen lookup per row only to be dropped again in Go.
+		 FROM (SELECT DISTINCT ON (artifact_sha256) * FROM artifact_vulnerabilities
+		        WHERE org_id = $1 AND cve_id = $2
+		        ORDER BY artifact_sha256, created_at DESC NULLS LAST, id DESC) av
 		 JOIN artifacts a ON a.sha256 = av.artifact_sha256 AND a.org_id = av.org_id
 		 LEFT JOIN (latest l
 		            JOIN snapshot_artifacts sa ON sa.snapshot_id = l.snapshot_id
