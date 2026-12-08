@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 570
 intent: intent/2026-12-08-570-artifact-trail-binding.md
 ---
