@@ -246,7 +246,17 @@ None yet.
 
 ## Evidence
 
-None yet.
+- 1: pkg/api/impact_running_integration_test.go
+- 1 red: `go test -p 1 ./pkg/api/ -run TestIntegrationImpactRunningState -v` (before steps 2-3) → FAIL: cases 1,2,3,4,5,6,8 fail (stale env listed; `[prod prod]`; `[a a b]`; archived listed; foreign name `foreign` shown); case 7 PASS
+- 2: `go test -p 1 ./pkg/api/ -run TestIntegrationImpactRunningState -v` → PASS, all 8 subtests
+- 2 red: `go test -p 1 ./pkg/api/ -run TestIntegrationImpactRunningState -v` (old impact query) → FAIL on impact assertions of cases 1-6 and 8
+- 3: `go test -p 1 ./pkg/api/ -run 'TestIntegrationImpactRunningState|TestCRAIncidentReport|TestCVEImpactIndexWithVEX|TestImpactPurlVEXSuppression' -v` → PASS (existing three unchanged)
+- 3 red: `go test -p 1 ./pkg/api/ -run TestIntegrationImpactRunningState -v` (old CRA query) → FAIL `cra environments = ["prod"], want []` (cases 1,3,5) and `["b","a"], want ["a"]` (case 4)
+- 4: `go test -p 1 ./pkg/db/` → ok; `pg_get_indexdef('idx_environment_snapshots_latest'::regclass)` → `CREATE INDEX ... USING btree (environment_id, created_at DESC NULLS LAST, id DESC)`
+- 4 red: `grep -rn "ON environment_snapshots" schema.sql pkg/db/migrations/` (before 0035) → no index on environment_snapshots
+- 5: `go test ./pkg/api/ -run 'TestEveryRouteIsDocumented|TestEveryDocumentedPathIsRegistered|Swagger'` → PASS; `bash scripts/check-docs-web-parity.sh` → "docs/ and web/ document the same sections."
+- 6: `go build ./... && go vet ./... && go test -p 1 ./...` → all ok; `gosec -exclude-dir=.devenv -severity medium -confidence high ./...` → Issues 0 (exit 1 from local SSA type errors, identical on base ff278bf); `bash scripts/check-docs-web-parity.sh` → ok
+- 6: `go test -p 1 -timeout 30m ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v` → all 5 packages ok (api 92.9s; Postgres 15 with fsync=off — the first run with fsync on hit the default 10m timeout in pkg/api while every test was still progressing)
 
 ## Review triage
 

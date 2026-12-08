@@ -7,6 +7,16 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Impact and CRA incident scope
+
+- **Running environments only (#579).** `fides impact`, `GET /api/v1/impact`
+  and the CRA incident report (`GET /api/v1/reports/cra-incidents`) now list
+  only environments whose latest snapshot contains the artifact. Archived
+  environments are excluded. Results may shrink, and that is the fix.
+- **`since` changed meaning.** It is now the first sighting of the runtime
+  digest in that environment.
+- **`snapshot_at` is new.** It is the time of the environment's latest report.
+
 ## Admission webhook
 
 - **Enforce mode now denies when the tenant is missing.** With
