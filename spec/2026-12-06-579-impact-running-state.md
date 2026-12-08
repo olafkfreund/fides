@@ -1,5 +1,5 @@
 ---
-status: approved
+status: draft
 issue: 579
 intent: intent/2026-12-06-579-impact-running-state.md
 ---
@@ -44,9 +44,9 @@ SELECT av.artifact_sha256, a.name, av.severity,
        (SELECT min(sa2.started_at) FROM snapshot_artifacts sa2
           JOIN environment_snapshots es2 ON es2.id = sa2.snapshot_id
          WHERE es2.environment_id = l.environment_id
-           AND sa2.artifact_sha256 = av.artifact_sha256) AS first_seen
+           AND sa2.runtime_digest = sa.runtime_digest) AS first_seen
 FROM artifact_vulnerabilities av
-JOIN artifacts a ON a.sha256 = av.artifact_sha256
+JOIN artifacts a ON a.sha256 = av.artifact_sha256 AND a.org_id = av.org_id
 LEFT JOIN (latest l
            JOIN snapshot_artifacts sa ON sa.snapshot_id = l.snapshot_id
            JOIN environments e ON e.id = l.environment_id)
@@ -61,12 +61,13 @@ Response, per environment:
 | Field | Before | After |
 |---|---|---|
 | `environment`, `type`, `runtime_digest` | unchanged | unchanged |
-| `since` | `started_at` of an arbitrary matching row | **earliest** `started_at` of this digest in this environment, across all its snapshots |
+| `since` | `started_at` of an arbitrary matching row | **earliest** `started_at` of this runtime digest in this environment, across all its snapshots, including rows recorded before the artifact was registered (shadow or allowlisted rows store `artifact_sha256 = NULL` but keep `runtime_digest`, `pkg/api/ingest_handlers.go:520,546`) |
 | `snapshot_at` | — | **new**: when the environment last reported |
 
 - **De-duplicate in Go.** `artifact_vulnerabilities` can hold several rows for one (artifact, CVE), one per scan attestation, and each joins again. A per-artifact set keyed on environment name keeps the first row only.
 - An artifact with no running environment keeps `environments: []`.
 - `deployed_artifact_count` keeps its meaning: artifacts with at least one running environment.
+- **Artifact ownership.** The `artifacts` join adds `a.org_id = av.org_id`, as CRA case links already do (`pkg/api/cra_cases.go:321`). `artifacts.sha256` is a global key, so without it a vulnerability row could show another org's artifact name. For a correctly owned row, nothing changes.
 - `since` keeps its name and its "first seen" meaning. Re-deploying the same digest after a gap reports the original first sighting. That is acceptable: Exposure Stage 3 defines episodes properly.
 
 ### CRA incident report (`GET /api/v1/reports/cra-incidents`, `pkg/api/cra_incidents.go:59-75`)
@@ -81,9 +82,9 @@ Response, per environment:
 `environment_snapshots` has no index on `environment_id` today. Add:
 
 ```sql
--- Latest-snapshot lookups (#579) order by (environment_id, created_at DESC, id DESC).
+-- Latest-snapshot lookups (#579) order by (environment_id, created_at DESC NULLS LAST, id DESC).
 CREATE INDEX IF NOT EXISTS idx_environment_snapshots_latest
-    ON environment_snapshots (environment_id, created_at DESC, id DESC);
+    ON environment_snapshots (environment_id, created_at DESC NULLS LAST, id DESC);
 ```
 
 It is idempotent, needs no RLS or grant change (it is an index on an existing table), and `schema.sql`/`0001` are not edited. The number is 0035 if still free when implementation starts.
@@ -121,12 +122,13 @@ New file `pkg/api/impact_running_integration_test.go`, test `TestIntegrationImpa
 | # | Case | Expected |
 |---|---|---|
 | 1 | present, then absent | no environments |
-| 2 | present, absent, present | 1 environment; `since` = first snapshot's `started_at` |
+| 2 | unregistered sighting (null sha, same runtime digest), then present, absent, present | 1 environment; `since` = the unregistered sighting's `started_at`; `snapshot_at` = the latest snapshot's time |
 | 3 | latest snapshot is empty | no environments |
 | 4 | env A still runs it, env B dropped it | only A |
 | 5 | latest snapshot has it, environment archived | no environments |
 | 6 | two `artifact_vulnerabilities` rows for one artifact and CVE | environment listed once |
 | 7 | another org's environment runs the same digest | never listed |
+| 8 | a vulnerability row whose artifact is owned by another org | not listed by impact (no foreign artifact name) |
 
 - **Red first:** run the test against the unchanged code. Cases 1, 3, 5 and 6 must fail. Record the output as the plan's red evidence.
 - Existing impact and CRA tests pass unchanged.
