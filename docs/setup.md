@@ -61,11 +61,38 @@ tenant/admin values):
 | `PORTAL_PASSWORD` | from the `portal-password` secret |
 | `FIDES_RLS_ENABLED` | `true` |
 | `SECRETS_PROVIDER` | `aws` (per-tenant integration secrets) or `env` |
+| `FIDES_VULN_FEEDS` | `off` (default), `download` or `import`: public vulnerability feeds, see below |
+| `FIDES_VULN_FEEDS_DIR` | directory read in `import` mode (required there) |
+| `FIDES_VULN_FEEDS_INTERVAL` | Go duration between feed imports (default `24h`) |
 
 Configure tenant webhook and ServiceNow endpoints as public HTTPS URLs that
 `fides-server` can reach directly. These clients bypass HTTP proxies and reject
 loopback, private, link-local, and unspecified addresses. Redirects are limited
 to nine hops on the original HTTPS hostname and effective port (443 by default).
+
+### Vulnerability feeds (optional)
+
+Fides can load two public feeds into global tables shared by every tenant:
+CISA KEV (known exploited vulnerabilities) and FIRST EPSS (exploit
+probability). It only ever fetches whole public files; it never sends package
+names, purls, CVE lists or any other tenant data. The feeds are off by default.
+
+- `FIDES_VULN_FEEDS=download` fetches both files over HTTPS at start and then
+  every `FIDES_VULN_FEEDS_INTERVAL`. It needs egress to `www.cisa.gov` and
+  `epss.empiricalsecurity.com`.
+- `FIDES_VULN_FEEDS=import` reads the same files from `FIDES_VULN_FEEDS_DIR`,
+  for air-gapped installs. On a machine with internet access:
+
+  ```bash
+  curl -O https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+  curl -L -o epss_scores-current.csv.gz https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
+  ```
+
+  Copy both files, with those names, into `FIDES_VULN_FEEDS_DIR`, and replace
+  them whenever you want newer data.
+
+Each import is skipped when the feed revision is unchanged. A failed import
+(unreachable URL, bad file) is logged and keeps the previous data.
 
 ## 5. Deploy & first login
 
