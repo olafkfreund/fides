@@ -780,8 +780,20 @@ func admissionToken() (token string, set bool) {
 // never refuses to start and never prints the token.
 func WarnAdmissionConfig() {
 	_, orgErr := uuid.Parse(os.Getenv("FIDES_ADMISSION_ORG_ID"))
-	if orgErr != nil && admission.Mode(os.Getenv("FIDES_ADMISSION_MODE")) == admission.ModeEnforce {
+	enforce := admission.Mode(os.Getenv("FIDES_ADMISSION_MODE")) == admission.ModeEnforce
+	if orgErr != nil && enforce {
 		log.Print("admission: FIDES_ADMISSION_MODE=enforce but FIDES_ADMISSION_ORG_ID is not a valid tenant; the webhook is denying every review")
+	}
+	raw := os.Getenv("FIDES_ADMISSION_STRICT")
+	strict, ok := admission.ParseStrict(raw)
+	if !ok {
+		log.Printf("admission: FIDES_ADMISSION_STRICT=%q is not audit, enforce or off; using audit", raw)
+	}
+	switch {
+	case strict == admission.StrictOff:
+		log.Print("admission: FIDES_ADMISSION_STRICT=off; unpinned images and images without attestations are not checked and not counted as would-deny")
+	case strict == admission.StrictAudit && enforce:
+		log.Print("admission: FIDES_ADMISSION_MODE=enforce but FIDES_ADMISSION_STRICT=audit; unpinned images and images without attestations are admitted and logged as would-deny")
 	}
 	switch tok, set := admissionToken(); {
 	case !set:
@@ -806,7 +818,9 @@ func (s *Server) handleAdmissionValidateToken(w http.ResponseWriter, r *http.Req
 
 // reviewAdmission denies Pods whose image digests are unregistered (shadow) or
 // non-compliant in Fides. Tenant from FIDES_ADMISSION_ORG_ID; mode from
-// FIDES_ADMISSION_MODE ("enforce" denies, default "audit" warns only).
+// FIDES_ADMISSION_MODE ("enforce" denies, default "audit" warns only); the
+// unpinned and no-evidence checks from FIDES_ADMISSION_STRICT (default
+// "audit" reports them as would-deny, "enforce" lets them deny, "off" skips).
 func (s *Server) reviewAdmission(w http.ResponseWriter, r *http.Request) {
 	var review admission.AdmissionReview
 	if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
@@ -832,6 +846,7 @@ func (s *Server) reviewAdmission(w http.ResponseWriter, r *http.Request) {
 	if mode != admission.ModeEnforce {
 		mode = admission.ModeAudit // safe default
 	}
+	strict, _ := admission.ParseStrict(os.Getenv("FIDES_ADMISSION_STRICT")) // unknown -> audit, warned at startup
 
 	orgID, err := uuid.Parse(os.Getenv("FIDES_ADMISSION_ORG_ID"))
 	if err != nil {
@@ -848,7 +863,7 @@ func (s *Server) reviewAdmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rv := &admission.Reviewer{Checker: admission.NewDBChecker(s.DB), Mode: mode}
+	rv := &admission.Reviewer{Checker: admission.NewDBChecker(s.DB), Mode: mode, Strict: strict}
 	writeReview(rv.Review(r.Context(), orgID, review.Request))
 }
 

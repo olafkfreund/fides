@@ -417,6 +417,31 @@ None yet.
 
 ## Evidence
 
+- 1: pkg/api/admission_evidence_integration_test.go
+- 1: pkg/api/admission_test.go
+- 1: `go test -p 1 ./pkg/api/ -run '^(TestAdmissionStrictUnpinnedImage|TestIntegrationAdmissionPositiveEvidence)$' -count=1 -v -timeout 30m` (unchanged code, postgres:15-alpine on 55475, keyword DSN) → FAIL as planned: TestAdmissionStrictUnpinnedImage cases 1-4 fail (enforce/enforce allowed; enforce/unset, enforce/bogus, audit/enforce: no suffix, 0 would-deny lines), case 5 passes; integration enforce/enforce empty, no-trail, malformed FAIL (allowed), pass and fail PASS; enforce/unset empty, no-trail, malformed FAIL (no suffix, counter +0, no log line), pass PASS; enforce/off PASS; audit/unset four-images FAIL (all four counters +0, 0 of 4 log lines)
+- 2: pkg/telemetry/telemetry.go
+- 2: `go test ./pkg/telemetry/ -count=1` → ok (TestAdmissionWouldDenyCounter)
+- 3 red: `go test -p 1 ./pkg/api/ -run '^(TestAdmissionStrictUnpinnedImage|TestIntegrationAdmissionPositiveEvidence)$' -count=1 -v -timeout 30m` (before step 3) → FAIL on the cases listed under step 1
+- 3: pkg/admission/admission.go
+- 3: pkg/admission/checker.go
+- 3: pkg/api/server.go
+- 3: `go test ./pkg/admission/ ./pkg/api/ ./pkg/telemetry/ -count=1` → ok, ok, ok (TestParseStrict, TestEvaluateStrictMatrix, TestReviewWouldDenySurvivesCheckError, TestWarnAdmissionConfigStrict)
+- 3: `go test -p 1 ./pkg/api/ -run '^(TestAdmissionStrictUnpinnedImage|TestIntegrationAdmissionPositiveEvidence)$' -count=1 -v -timeout 30m` → PASS, 18 PASS lines, 0 FAIL
+- 4: docs/UPGRADING.md
+- 4: docs/features.md
+- 4: web/features.md
+- 4: kubernetes/admission-webhook.example.yaml
+- 4: `bash scripts/check-docs-web-parity.sh` → "docs/ and web/ document the same sections." rc 0; `grep -c 'FIDES_ADMISSION_STRICT' docs/UPGRADING.md docs/features.md web/features.md kubernetes/admission-webhook.example.yaml` → 5, 5, 5, 2; `grep -n -E '^## (Admission: positive evidence|Admission webhook)' docs/UPGRADING.md` → 10, 44; `grep -c '^## 28. Kubernetes admission webhook' docs/features.md web/features.md` → 1, 1; `markdownlint-cli2 docs/UPGRADING.md docs/features.md web/features.md` → 0 errors; `yq -e . kubernetes/admission-webhook.example.yaml` → ok
+- 5: `go build ./... && go vet ./...` → rc 0; `go test -p 1 -count=1 ./...` → rc 0, all packages ok
+- 5: `go test -p 1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (keyword DSN, postgres:15-alpine -c fsync=off on 55475) → all 5 packages ok, 697 PASS, 0 FAIL, 0 SKIP
+- 5: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high -quiet ./...` → rc 0, no issues
+- O1: `go test -p 1 ./pkg/api/ -run '^(TestAdmissionStrictUnpinnedImage|TestIntegrationAdmissionPositiveEvidence)$' -count=1 -v -timeout 30m` → PASS (enforce/enforce empty and no-trail denied, pass allowed, fail denied)
+- O2: `go test -p 1 ./pkg/api/ -run '^(TestAdmissionStrictUnpinnedImage|TestIntegrationAdmissionPositiveEvidence)$' -count=1 -v -timeout 30m` → PASS (TestAdmissionStrictUnpinnedImage enforce/enforce denied; integration malformed denied)
+- O3: `go test ./pkg/admission/ ./pkg/api/ -count=1` → ok (strict unset, off and audit+enforce cases admit; existing admission tests unchanged and green)
+- O4: `go test -p 1 ./pkg/api/ -run '^(TestAdmissionStrictUnpinnedImage|TestIntegrationAdmissionPositiveEvidence)$' -count=1 -v -timeout 30m` → PASS (audit four-images: one full log record and +1 per check; enforced denials +0); `go test ./pkg/admission/ -run TestReviewWouldDenySurvivesCheckError -count=1` → ok
+- O5: `bash scripts/check-docs-web-parity.sh` → rc 0
+
 ## Review triage
 
 - codex r1: 5 findings

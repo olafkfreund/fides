@@ -7,6 +7,40 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Admission: positive evidence and digest pinning
+
+Two new admission checks (#575):
+
+- **No evidence.** A registered image whose trail has no attestations, or
+  that has no trail, fails. Before, it was admitted as compliant.
+- **Unpinned.** An image reference that is not `<name>@sha256:<64 hex>`
+  fails. Before, it was admitted with a warning, even in enforce mode.
+
+Nothing is denied on upgrade. The new setting `FIDES_ADMISSION_STRICT`
+decides what the new checks do, next to `FIDES_ADMISSION_MODE`:
+
+- `audit` (the default; also unset, empty or an unknown value): the new
+  checks only warn and log a would-deny. The old checks (shadow,
+  non-compliant) behave as before.
+- `enforce`: in enforce mode the new checks deny too.
+- `off`: the new checks are skipped, as before this release. They are not
+  counted either, so zero counts mean nothing under `off`.
+
+Audit mode never denies, whatever `FIDES_ADMISSION_STRICT` says.
+
+To switch on:
+
+1. Upgrade and leave `FIDES_ADMISSION_STRICT` unset.
+2. Watch the would-deny log lines and the
+   `fides_admission_would_deny_total` counter per namespace (see
+   [Kubernetes admission webhook](features.md#28-kubernetes-admission-webhook)).
+   Pin the images that show up by digest, and record evidence for them.
+3. When the gated namespaces show no would-denies, set
+   `FIDES_ADMISSION_STRICT=enforce` and roll the server out.
+
+To roll back, set `FIDES_ADMISSION_STRICT=audit` (or `off`) and roll the
+server out again. Nothing is stored, so there is nothing to undo.
+
 ## Admission webhook
 
 - **Enforce mode now denies when the tenant is missing.** With
