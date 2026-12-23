@@ -118,6 +118,22 @@ type LLMClient interface {
 	Chat(ctx context.Context, history []ChatMessage, message string) (string, error)
 }
 
+// Describe names the provider and model behind c, for assessment records.
+// llama.cpp serves one model and the client does not know its name, so its
+// model is "". Unknown implementations (test fakes) report "unknown".
+func Describe(c LLMClient) (provider, model string) {
+	switch v := c.(type) {
+	case *OllamaClient:
+		return "ollama", v.Model
+	case *LlamaCppClient:
+		return "llamacpp", ""
+	case *GeminiClient:
+		return "gemini", v.Model
+	default:
+		return "unknown", ""
+	}
+}
+
 // OllamaClient connects to a local Ollama daemon
 type OllamaClient struct {
 	Endpoint string

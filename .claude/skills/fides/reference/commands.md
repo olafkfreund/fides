@@ -225,6 +225,9 @@ fides approve --trail <id> [--reason <r>] [--role approver|deployer] # record a 
   sources: the trail's `--committer` tag from `fides trail start`, and the
   `--role approver|deployer` approvals above). `compliant: true` only when all
   three identities are pairwise-distinct — required by PCI-DSS 4.0 / SOX ITGC.
+- Server-only types (`segregation-of-duties`, `flag.changed`, `servicenow-change`,
+  `branch-protection`, `cra.submission`) cannot be posted with `fides attest`;
+  the API rejects them with 403 (#569).
 
 ---
 
