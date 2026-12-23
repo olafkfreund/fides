@@ -384,10 +384,11 @@ func TestArtifactMutationTenantOwnershipIntegration(t *testing.T) {
 	newTrail := uuid.NewString()
 	mustExec(t, f.pool, `INSERT INTO trails (id, flow_id, name) VALUES ($1, $2, 'new fixture trail')`, newTrail, f.own["flow"])
 	body = fmt.Sprintf(`{"sha256":%q,"trail_id":%q,"name":"fixture","type":"docker"}`, digest, newTrail)
-	serveMutation(t, f.handler, route, body, f.sessions[auth.RoleWriter], http.StatusCreated, "")
+	// A bound digest cannot move to another trail (#570).
+	serveMutation(t, f.handler, route, body, f.sessions[auth.RoleWriter], http.StatusConflict, "artifact is bound to trail "+f.own["trail"])
 	var recordedTrail string
-	if err := f.pool.QueryRow(`SELECT trail_id FROM artifacts WHERE sha256 = $1`, digest).Scan(&recordedTrail); err != nil || recordedTrail != newTrail {
-		t.Fatalf("artifact trail = %q, want %q, query error %v", recordedTrail, newTrail, err)
+	if err := f.pool.QueryRow(`SELECT trail_id FROM artifacts WHERE sha256 = $1`, digest).Scan(&recordedTrail); err != nil || recordedTrail != f.own["trail"] {
+		t.Fatalf("artifact trail = %q, want %q, query error %v", recordedTrail, f.own["trail"], err)
 	}
 }
 
