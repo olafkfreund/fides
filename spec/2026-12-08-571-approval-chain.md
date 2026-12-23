@@ -1,5 +1,5 @@
 ---
-status: approved
+status: draft
 issue: 571
 intent: intent/2026-12-08-571-approval-chain.md
 ---
@@ -48,10 +48,15 @@ intent: intent/2026-12-08-571-approval-chain.md
     upsert goes. `REVOKE UPDATE, DELETE` would not work: `fides_app` is a
     member of the table owner role (`pkg/db/schema-rls.sql:18-22`), and an
     owner keeps every privilege. So a `BEFORE UPDATE OR DELETE` trigger
-    raises `trail_approvals is append-only`. A DELETE that runs inside
-    another trigger (`pg_trigger_depth() > 1`) is let through. That is how
-    the `ON DELETE CASCADE` from `trails` and `organizations` reaches this
-    table, so deleting a trail or a tenant still works.
+    raises `trail_approvals is append-only`. A DELETE is let through only
+    when it runs inside another trigger (`pg_trigger_depth() > 1`) **and**
+    the row's parent trail or organization no longer exists. That is
+    exactly the shape of the `ON DELETE CASCADE` from `trails` and
+    `organizations` (RI cascades run after the parent row is gone), so
+    deleting a trail or a tenant still works, and no other delete passes.
+    Anyone who could add a trigger to fake that shape could also drop this
+    one; the trigger is a guard against the application and mistakes, not
+    against the table owner (codex r1).
 - **D3, digests.** Each new entry records, sorted, every `sha256` in
   `artifacts WHERE trail_id = $trail AND org_id = $org`, read inside the
   chain lock. With the switch on, the gate counts an approval only if its
@@ -111,6 +116,31 @@ These are the smallest safe options for points the intent left open.
 - **D11, CLI and portal.** `fides approve` gains `--revoke`, which sends
   `action: revoke`. The portal Flows page gains a **Withdraw** button next to
   **Approve**, so a human can revoke their own sign-off.
+- **D12, service-account identity for approvals.** A service-account key's
+  principal has no email or user id (`pkg/api/service_accounts.go:90`), so
+  `approverIdentity` (`pkg/api/approvals.go:19-26`) gives every account the
+  same `service-account`. Under D5 one account could then withdraw
+  another's approval. The approval handler (only; remediation, allowlist and
+  change-control links keep `approverIdentity`) uses
+  `service-account:<service_accounts.id>`. The principal gains
+  `ServiceAccountID`, set in `authServiceAccountKey`. The account id, not
+  the key id, so rotating a key does not orphan the account's approval.
+  The static `FIDES_API_TOKEN` principal stays `service-account`: it is one
+  credential. Old `service-account` rows stay as they are; no new key can
+  revoke them, and service rows never count as human anyway.
+- **D13, a withdrawal re-opens the SoD control.** The SoD attestation is
+  only recorded when the evaluation is complete
+  (`pkg/api/sod.go:158-169`), and the gate reads attestation history
+  (`change_gate.go:15-20`). So if the only deployer withdraws, the old
+  compliant SoD attestation would keep the control green. The gate
+  therefore re-evaluates SoD live from the effective approvals: if a SoD
+  attestation is present and the live evaluation is incomplete, the
+  `segregation-of-duties` type is treated as **missing**, so a control that
+  requires it is listed under `missing_evidence`. Missing, not failed, so a
+  new approval makes it green again without a new trail. A live collision
+  is recorded as an attestation already, so it needs no extra rule.
+  Before this change, the only way to lose a role was a role change by
+  upsert, which this rule also catches.
 
 ### The chain entry
 
@@ -125,9 +155,11 @@ hashFields("fides:approval:v1", trail_id, approved_by, approver_kind, role,
 
 - NULL `reason` and `delegated_by` hash as `""`.
 - `created_at` is set by the server, not by the column default: now,
-  truncated to microseconds. If that is not after the head's `created_at`,
-  the head's plus 1 µs. So the order by `created_at, id` is the chain order,
-  and the value hashed is the value stored.
+  truncated to microseconds. If that is not after the latest `created_at`
+  of **any** row on the trail, legacy rows included, it is that value plus
+  1 µs. So a legacy row with a future timestamp cannot sort after the first
+  chained row, the order by `created_at, id` is the chain order, and the
+  value hashed is the value stored (codex r1).
 - `prev_hash` is the latest `entry_hash` on the trail, or `""` for the
   first chained entry.
 - `ledger.VerifyApprovals([]Approval) (legacy int, err error)` takes rows
@@ -154,7 +186,7 @@ use today.
 | Reader | Change |
 |---|---|
 | `change_gate.go:101-130` | uses the helper; counts per D6. Switch off: `kind IN ('session','basic')`. Switch on: chained, `kind = 'session'`, no `delegated_by`, `role = 'approver'`, digests cover the trail's current artifacts; otherwise listed in `stale` when only coverage fails |
-| `sod.go:133-155` | uses the helper, so a revoked approver drops out of the SoD evaluation |
+| `sod.go:133-155` | uses the helper, so a revoked approver drops out of the SoD evaluation; the read part is split out so the gate can evaluate SoD live (D13) |
 | `signed_audit.go:222-223` | unchanged: exports every row with the new columns |
 
 ### Docs
@@ -200,6 +232,19 @@ use today.
 
 ## Risks
 
+- **Rolling deploy window.** Old pods still run the upsert, whose
+  `ON CONFLICT (trail_id, approved_by)` needs the constraint the migration
+  drops. Until they are replaced, an approval POST served by an old pod
+  fails with a 500 and the caller retries. The window is the rollout, and
+  `UPGRADING.md` says so.
+- **Rollback is a tested down script**, not a plain revert:
+  `pkg/db/rollback/0035_trail_approval_chain.down.sql`, run in one
+  transaction. It deletes every row of an identity whose latest entry is a
+  revoke, keeps the latest row per identity, drops the chain columns, the
+  trigger, the function and the index, restores the unique constraint, and
+  deletes `0035` from `schema_migrations`, so a later upgrade re-applies
+  the migration and every surviving row is legacy.
+
 - **The trigger blocks operator repair.** A wrong approval can only be
   revoked, never edited. Fixing data needs `ALTER TABLE … DISABLE TRIGGER`
   by the owner role, and the chain then shows the edit. This is intended.
@@ -243,6 +288,12 @@ use today.
   tampered chained row is accepted before the fix and rejected after.
 - `pkg/ledger` known-answer and verify tests for `ApprovalHash` and
   `VerifyApprovals`.
+- Also covered: the same delegated row before and after the flip, two
+  service accounts that cannot withdraw each other's approval, a
+  future-dated legacy row followed by an append, the SoD control going
+  missing after the only deployer withdraws, a tenant cascade, the
+  upgrade → rollback → upgrade cycle, and a real POST → list → signed
+  export → offline verify path.
 - The existing delegation, SoD, signed-audit and pagination tests pass,
   with the switch off by default.
 - **Repo gates:** `go build ./...`, `go vet ./...`, `go test -p 1 ./...`;
