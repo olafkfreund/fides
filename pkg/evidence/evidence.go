@@ -5,12 +5,16 @@
 package evidence
 
 import (
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"maps"
+	"math"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -22,10 +26,110 @@ type Result struct {
 	Summary    map[string]any `json:"summary"`
 	Findings   []string       `json:"findings,omitempty"`
 	Components []Component    `json:"components,omitempty"`
+	// Vulnerabilities holds every scanner finding at every severity (#580 #581).
+	// The legacy keys above stay as they were, so existing jq gates do not move.
+	Vulnerabilities []Vulnerability `json:"vulnerabilities,omitempty"`
 }
 
+// Vulnerability is one scanner finding, any severity (#580 #581).
+type Vulnerability struct {
+	ID        string   `json:"id"`                  // as reported: CVE-…, GHSA-…, SNYK-…, or a SARIF rule id
+	Aliases   []string `json:"aliases,omitempty"`   // other ids for the same issue, sorted, deduped, never ID
+	Package   string   `json:"package,omitempty"`   // package name
+	PURL      string   `json:"purl,omitempty"`      // package URL when the scanner gives one
+	Installed string   `json:"installed,omitempty"` // installed version
+	Fixed     string   `json:"fixed,omitempty"`     // first fixed version(s), comma-joined if several
+	Severity  string   `json:"severity"`            // NormalizeSeverity output
+	CVSS      *float64 `json:"cvss,omitempty"`      // highest valid base score; nil when none was given
+	Rule      string   `json:"rule,omitempty"`      // SARIF rule id (code findings)
+}
+
+// NormalizeSeverity maps scanner severities and SARIF levels onto
+// CRITICAL, HIGH, MEDIUM, LOW or UNKNOWN.
+func NormalizeSeverity(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return "CRITICAL"
+	case "high", "error":
+		return "HIGH"
+	case "medium", "moderate", "warning":
+		return "MEDIUM"
+	case "low", "note", "negligible":
+		return "LOW"
+	}
+	return "UNKNOWN"
+}
+
+// severityFromScore buckets a CVSS base score the way CVSS v3 names them.
+func severityFromScore(score float64) string {
+	switch {
+	case score >= 9.0:
+		return "CRITICAL"
+	case score >= 7.0:
+		return "HIGH"
+	case score >= 4.0:
+		return "MEDIUM"
+	case score > 0:
+		return "LOW"
+	}
+	return "UNKNOWN"
+}
+
+// validScore rejects NaN, ±Inf (which encoding/json cannot marshal) and
+// anything outside the CVSS 0–10 range.
+func validScore(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= 10
+}
+
+// optScore is an optional scanner score. It never fails the decode: a value
+// that is not a valid CVSS number (a string, null, 1e400, out of range) is
+// simply absent, so an optional field cannot reject a report the legacy keys
+// would have accepted.
+type optScore struct{ v *float64 }
+
+func (s *optScore) UnmarshalJSON(b []byte) error {
+	var f float64
+	if string(b) != "null" && json.Unmarshal(b, &f) == nil && validScore(f) {
+		s.v = &f
+	}
+	return nil
+}
+
+// maxScore folds a score into the running maximum (nil = none yet).
+func maxScore(cur *float64, s optScore) *float64 {
+	if s.v == nil || (cur != nil && *cur >= *s.v) {
+		return cur
+	}
+	f := *s.v
+	return &f
+}
+
+// aliasesOf returns the other ids for a finding: no empties, never id itself,
+// sorted and deduplicated; nil when none remain.
+func aliasesOf(id string, ids ...string) []string {
+	var out []string
+	for _, a := range ids {
+		if a != "" && a != id {
+			out = append(out, a)
+		}
+	}
+	slices.Sort(out)
+	return slices.Clip(slices.Compact(out))
+}
+
+// sortVulnerabilities orders findings by ID, PURL, Package; the stable sort
+// keeps report order for ties, so payloads are deterministic.
+func sortVulnerabilities(v []Vulnerability) {
+	slices.SortStableFunc(v, func(a, b Vulnerability) int {
+		return cmp.Or(strings.Compare(a.ID, b.ID), strings.Compare(a.PURL, b.PURL), strings.Compare(a.Package, b.Package))
+	})
+}
+
+// cveRe matches CVE identifiers anywhere in a string (same as pkg/api/impact.go).
+var cveRe = regexp.MustCompile(`CVE-\d{4}-\d{4,}`)
+
 // SupportedFormats lists the formats Parse understands.
-var SupportedFormats = []string{"junit", "snyk", "trivy", "sarif", "slsa", "sbom"}
+var SupportedFormats = []string{"junit", "snyk", "trivy", "grype", "sarif", "slsa", "sbom"}
 
 // Parse dispatches to the format-specific parser.
 func Parse(format string, data []byte) (Result, error) {
@@ -36,6 +140,8 @@ func Parse(format string, data []byte) (Result, error) {
 		return ParseSnyk(data)
 	case "trivy":
 		return ParseTrivy(data)
+	case "grype":
+		return ParseGrype(data)
 	case "sarif":
 		return ParseSARIF(data)
 	case "slsa":
@@ -119,9 +225,17 @@ func testName(c junitCase) string {
 type snykReport struct {
 	OK              bool `json:"ok"`
 	Vulnerabilities []struct {
-		ID       string `json:"id"`
-		Title    string `json:"title"`
-		Severity string `json:"severity"`
+		ID          string   `json:"id"`
+		Title       string   `json:"title"`
+		Severity    string   `json:"severity"`
+		PackageName string   `json:"packageName"`
+		Version     string   `json:"version"`
+		FixedIn     []string `json:"fixedIn"`
+		Identifiers struct {
+			CVE  []string `json:"CVE"`
+			GHSA []string `json:"GHSA"`
+		} `json:"identifiers"`
+		CVSSScore optScore `json:"cvssScore"`
 	} `json:"vulnerabilities"`
 }
 
@@ -134,20 +248,32 @@ func ParseSnyk(data []byte) (Result, error) {
 	}
 	counts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0}
 	var findings []string
+	var vulns []Vulnerability
 	for _, v := range r.Vulnerabilities {
 		sev := strings.ToLower(v.Severity)
 		counts[sev]++
 		if sev == "critical" || sev == "high" {
 			findings = append(findings, fmt.Sprintf("%s: %s (%s)", strings.ToUpper(sev), v.Title, v.ID))
 		}
+		vulns = append(vulns, Vulnerability{
+			ID:        v.ID,
+			Aliases:   aliasesOf(v.ID, slices.Concat(v.Identifiers.CVE, v.Identifiers.GHSA)...),
+			Package:   v.PackageName,
+			Installed: v.Version,
+			Fixed:     strings.Join(v.FixedIn, ","),
+			Severity:  NormalizeSeverity(v.Severity),
+			CVSS:      maxScore(nil, v.CVSSScore),
+		})
 	}
 	sort.Strings(findings)
+	sortVulnerabilities(vulns)
 	return Result{
 		Format:    "snyk",
 		Compliant: counts["critical"] == 0 && counts["high"] == 0,
 		Summary: map[string]any{"total": len(r.Vulnerabilities),
 			"critical": counts["critical"], "high": counts["high"], "medium": counts["medium"], "low": counts["low"]},
-		Findings: findings,
+		Findings:        findings,
+		Vulnerabilities: vulns,
 	}, nil
 }
 
@@ -158,6 +284,15 @@ type trivyReport struct {
 		Vulnerabilities []struct {
 			VulnerabilityID string `json:"VulnerabilityID"`
 			Severity        string `json:"Severity"`
+			PkgName         string `json:"PkgName"`
+			PkgIdentifier   struct {
+				PURL string `json:"PURL"`
+			} `json:"PkgIdentifier"`
+			InstalledVersion string `json:"InstalledVersion"`
+			FixedVersion     string `json:"FixedVersion"`
+			CVSS             map[string]struct {
+				V3Score optScore `json:"V3Score"`
+			} `json:"CVSS"`
 		} `json:"Vulnerabilities"`
 	} `json:"Results"`
 }
@@ -171,6 +306,7 @@ func ParseTrivy(data []byte) (Result, error) {
 	}
 	counts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0}
 	var findings []string
+	var vulns []Vulnerability
 	total := 0
 	for _, res := range r.Results {
 		for _, v := range res.Vulnerabilities {
@@ -180,15 +316,119 @@ func ParseTrivy(data []byte) (Result, error) {
 			if sev == "critical" || sev == "high" {
 				findings = append(findings, fmt.Sprintf("%s: %s", strings.ToUpper(sev), v.VulnerabilityID))
 			}
+			var score *float64
+			for _, c := range v.CVSS {
+				score = maxScore(score, c.V3Score)
+			}
+			vulns = append(vulns, Vulnerability{
+				ID:        v.VulnerabilityID,
+				Package:   v.PkgName,
+				PURL:      v.PkgIdentifier.PURL,
+				Installed: v.InstalledVersion,
+				Fixed:     v.FixedVersion,
+				Severity:  NormalizeSeverity(v.Severity),
+				CVSS:      score,
+			})
 		}
 	}
 	sort.Strings(findings)
+	sortVulnerabilities(vulns)
 	return Result{
 		Format:    "trivy",
 		Compliant: counts["critical"] == 0 && counts["high"] == 0,
 		Summary: map[string]any{"total": total,
 			"critical": counts["critical"], "high": counts["high"], "medium": counts["medium"], "low": counts["low"]},
-		Findings: findings,
+		Findings:        findings,
+		Vulnerabilities: vulns,
+	}, nil
+}
+
+// ----- Grype -----
+
+type grypeMatch struct {
+	Vulnerability struct {
+		ID       string `json:"id"`
+		Severity string `json:"severity"`
+		Fix      struct {
+			Versions []string `json:"versions"`
+		} `json:"fix"`
+		CVSS []struct {
+			Metrics struct {
+				BaseScore optScore `json:"baseScore"`
+			} `json:"metrics"`
+		} `json:"cvss"`
+	} `json:"vulnerability"`
+	RelatedVulnerabilities []struct {
+		ID string `json:"id"`
+	} `json:"relatedVulnerabilities"`
+	Artifact struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+		PURL    string `json:"purl"`
+	} `json:"artifact"`
+}
+
+type grypeReport struct {
+	Matches *[]grypeMatch `json:"matches"` // pointer: a missing or null matches is not a clean scan
+}
+
+// ParseGrype summarizes a `grype -o json` report with the same summary,
+// findings and verdict as ParseTrivy, plus every match in Vulnerabilities.
+// It fails closed: a document without a matches array is an error.
+//
+// shortcut: CVSS comes from vulnerability.cvss only and findings use the
+// primary id, so a GHSA-primary match puts no CVE in findings; #582 reads aliases.
+func ParseGrype(data []byte) (Result, error) {
+	var r grypeReport
+	if err := json.Unmarshal(data, &r); err != nil {
+		return Result{}, fmt.Errorf("evidence: parse grype: %w", err)
+	}
+	if r.Matches == nil {
+		return Result{}, fmt.Errorf("evidence: parse grype: missing matches array")
+	}
+	counts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0}
+	var findings []string
+	var vulns []Vulnerability
+	for i, m := range *r.Matches {
+		v := m.Vulnerability
+		// A null or empty entry decodes to zero values; counting it would add a
+		// finding with no id to a compliant verdict, so reject it.
+		if v.ID == "" || v.Severity == "" {
+			return Result{}, fmt.Errorf("evidence: parse grype: match %d has no vulnerability id or severity", i)
+		}
+		sev := strings.ToLower(v.Severity)
+		counts[sev]++
+		if sev == "critical" || sev == "high" {
+			findings = append(findings, fmt.Sprintf("%s: %s", strings.ToUpper(sev), v.ID))
+		}
+		var score *float64
+		for _, c := range v.CVSS {
+			score = maxScore(score, c.Metrics.BaseScore)
+		}
+		related := make([]string, 0, len(m.RelatedVulnerabilities))
+		for _, rv := range m.RelatedVulnerabilities {
+			related = append(related, rv.ID)
+		}
+		vulns = append(vulns, Vulnerability{
+			ID:        v.ID,
+			Aliases:   aliasesOf(v.ID, related...),
+			Package:   m.Artifact.Name,
+			PURL:      m.Artifact.PURL,
+			Installed: m.Artifact.Version,
+			Fixed:     strings.Join(v.Fix.Versions, ","),
+			Severity:  NormalizeSeverity(v.Severity),
+			CVSS:      score,
+		})
+	}
+	sort.Strings(findings)
+	sortVulnerabilities(vulns)
+	return Result{
+		Format:    "grype",
+		Compliant: counts["critical"] == 0 && counts["high"] == 0,
+		Summary: map[string]any{"total": len(*r.Matches),
+			"critical": counts["critical"], "high": counts["high"], "medium": counts["medium"], "low": counts["low"]},
+		Findings:        findings,
+		Vulnerabilities: vulns,
 	}, nil
 }
 
@@ -198,7 +438,11 @@ type sarifReport struct {
 	Runs []struct {
 		Tool struct {
 			Driver struct {
-				Name string `json:"name"`
+				Name  string `json:"name"`
+				Rules []struct {
+					ID         string         `json:"id"`
+					Properties map[string]any `json:"properties"`
+				} `json:"rules"`
 			} `json:"driver"`
 		} `json:"tool"`
 		Results []struct {
@@ -223,14 +467,31 @@ func ParseSARIF(data []byte) (Result, error) {
 	}
 	counts := map[string]int{"error": 0, "warning": 0, "note": 0, "none": 0}
 	var findings []string
+	var vulns []Vulnerability
 	total := 0
 	for _, run := range r.Runs {
+		// shortcut: scores come from tool.driver.rules matched by ruleId only (not
+		// tool.extensions[].rules or ruleIndex); upgrade if a scanner relies on those.
+		scores := map[string]float64{}
+		for _, rule := range run.Tool.Driver.Rules {
+			if f, ok := sarifScore(rule.Properties["security-severity"]); ok {
+				scores[rule.ID] = f
+			}
+		}
 		for _, res := range run.Results {
 			total++
 			level := strings.ToLower(res.Level)
 			if level == "" {
 				level = "warning"
 			}
+			v := Vulnerability{ID: res.RuleID, Rule: res.RuleID, Severity: NormalizeSeverity(level)}
+			if cve := cmp.Or(cveRe.FindString(res.RuleID), cveRe.FindString(res.Message.Text)); cve != "" {
+				v.ID = cve
+			}
+			if f, ok := scores[res.RuleID]; ok {
+				v.Severity, v.CVSS = severityFromScore(f), &f
+			}
+			vulns = append(vulns, v)
 			counts[level]++
 			if level == "error" {
 				rule := res.RuleID
@@ -246,13 +507,33 @@ func ParseSARIF(data []byte) (Result, error) {
 		}
 	}
 	sort.Strings(findings)
+	sortVulnerabilities(vulns)
 	return Result{
 		Format:    "sarif",
 		Compliant: counts["error"] == 0,
 		Summary: map[string]any{"total": total,
 			"error": counts["error"], "warning": counts["warning"], "note": counts["note"], "none": counts["none"]},
-		Findings: findings,
+		Findings:        findings,
+		Vulnerabilities: vulns,
 	}, nil
+}
+
+// sarifScore reads a rule's security-severity: a string by the GitHub
+// convention, a JSON number accepted too; only valid CVSS scores count.
+func sarifScore(p any) (float64, bool) {
+	var f float64
+	switch v := p.(type) {
+	case string:
+		var err error
+		if f, err = strconv.ParseFloat(strings.TrimSpace(v), 64); err != nil {
+			return 0, false
+		}
+	case float64:
+		f = v
+	default:
+		return 0, false
+	}
+	return f, validScore(f)
 }
 
 // ----- SBOM (CycloneDX / SPDX) -----

@@ -1,0 +1,59 @@
+{
+  "ok": false,
+  "packageManager": "npm",
+  "projectName": "acme-shop-web",
+  "displayTargetFile": "package-lock.json",
+  "dependencyCount": 214,
+  "uniqueCount": 4,
+  "vulnerabilities": [
+    {
+      "id": "SNYK-JS-ACMELODASH-1111",
+      "title": "Prototype Pollution",
+      "severity": "critical",
+      "cvssScore": 9.1,
+      "CVSSv3": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "language": "js",
+      "packageManager": "npm",
+      "packageName": "acme-lodash",
+      "version": "4.17.20",
+      "moduleName": "acme-lodash",
+      "from": ["acme-shop-web@1.0.0", "acme-lodash@4.17.20"],
+      "upgradePath": [false, "acme-lodash@4.17.21"],
+      "isUpgradable": true,
+      "fixedIn": ["4.17.21"],
+      "identifiers": {"CVE": ["CVE-2024-44444"], "CWE": ["CWE-1321"], "GHSA": ["GHSA-dddd-eeee-ffff"]}
+    },
+    {
+      "id": "SNYK-JS-ACMEMINIMIST-2222",
+      "title": "Prototype Pollution",
+      "severity": "high",
+      "cvssScore": 7.3,
+      "packageName": "acme-minimist",
+      "version": "1.2.5",
+      "from": ["acme-shop-web@1.0.0", "acme-cli@3.1.0", "acme-minimist@1.2.5"],
+      "fixedIn": ["1.2.6", "0.2.4"],
+      "identifiers": {"CVE": ["CVE-2024-44444"], "CWE": ["CWE-1321"], "GHSA": []}
+    },
+    {
+      "id": "SNYK-JS-ACMEQS-3333",
+      "title": "Denial of Service (DoS)",
+      "severity": "medium",
+      "cvssScore": 0,
+      "packageName": "acme-qs",
+      "version": "6.5.2",
+      "from": ["acme-shop-web@1.0.0", "acme-qs@6.5.2"],
+      "fixedIn": ["6.5.3"],
+      "identifiers": {"CVE": [], "CWE": ["CWE-400"]}
+    },
+    {
+      "id": "SNYK-JS-ACMEDEBUG-4444",
+      "title": "Regular Expression Denial of Service (ReDoS)",
+      "severity": "low",
+      "packageName": "acme-debug",
+      "version": "2.6.8",
+      "from": ["acme-shop-web@1.0.0", "acme-debug@2.6.8"],
+      "fixedIn": [],
+      "identifiers": {"CWE": ["CWE-1333"]}
+    }
+  ]
+}

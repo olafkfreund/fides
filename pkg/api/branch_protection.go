@@ -83,7 +83,7 @@ func (s *Server) handleVerifyBranchProtection(w http.ResponseWriter, r *http.Req
 		ID:          uuid.New(),
 		TrailID:     trailID,
 		Name:        "branch-protection",
-		TypeName:    "branch-protection",
+		TypeName:    BranchProtectionAttestationType,
 		Payload:     string(payload),
 		IsCompliant: compliant,
 	}, nil, attestationEvidence{}); err != nil {

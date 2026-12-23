@@ -57,6 +57,8 @@ type Principal struct {
 	// ServiceAccountID identifies the service account behind a key, so its
 	// approvals are attributed to that account and no other (#571).
 	ServiceAccountID uuid.UUID
+	// KeyID is the service-account key's ID (not secret), for audit logs.
+	KeyID uuid.UUID
 }
 
 type ctxKey struct{}

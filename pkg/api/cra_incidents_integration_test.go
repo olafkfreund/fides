@@ -42,6 +42,7 @@ func TestCRAIncidentReport(t *testing.T) {
 			t.Fatalf("migration %s: %v", m, err)
 		}
 	}
+	applyVEXMigrations(t, pool)
 
 	org, flow, trail := uuid.New(), uuid.New(), uuid.New()
 	sha := "cafef00dbaad"

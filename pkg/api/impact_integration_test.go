@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	_ "github.com/lib/pq"
 
 	"fides/pkg/auth"
+	"fides/pkg/evidence"
 )
 
 // TestCVEImpactIndexWithVEX exercises the full slice: extract CVEs from a
@@ -43,6 +45,7 @@ func TestCVEImpactIndexWithVEX(t *testing.T) {
 			t.Fatalf("migration %s: %v", m, err)
 		}
 	}
+	applyVEXMigrations(t, pool)
 
 	org, flow, trail := uuid.New(), uuid.New(), uuid.New()
 	sha := "a1b2c3d4e5f6"
@@ -142,6 +145,7 @@ func TestImpactPurlVEXSuppression(t *testing.T) {
 			t.Fatalf("migration %s: %v", m, err)
 		}
 	}
+	applyVEXMigrations(t, pool)
 
 	org, flow, trail := uuid.New(), uuid.New(), uuid.New()
 	sha := "beadfeed1234"
@@ -165,10 +169,23 @@ func TestImpactPurlVEXSuppression(t *testing.T) {
 	}
 
 	// A purl-scoped not_affected VEX suppresses it (the artifact isn't named).
+	// Stored as before #587; the migration moves it to subcomponent.
 	mustExec(t, pool, `INSERT INTO vex_statements (id,org_id,cve_id,product,status,justification) VALUES ($1,$2,$3,$4,'not_affected','lookup disabled')`, uuid.New(), org, cve, purl)
-	got := impact(t, s, ctx, cve)
-	if got.AffectedCount != 0 || got.Suppressed != 1 {
-		t.Fatalf("post-purl-VEX impact = %+v, want affected=0 suppressed=1", got)
+	applyVEXMigrations(t, pool)
+	for _, v2 := range []string{"", "true"} {
+		t.Setenv("FIDES_VEX_V2_ENABLED", v2)
+		got := impact(t, s, ctx, cve)
+		if got.AffectedCount != 0 || got.Suppressed != 1 {
+			t.Fatalf("post-purl-VEX impact (v2=%q) = %+v, want affected=0 suppressed=1", v2, got)
+		}
+	}
+}
+
+// applyVEXMigrations adds what the VEX readers need on top of schema.sql.
+func applyVEXMigrations(t *testing.T, pool *sql.DB) {
+	t.Helper()
+	for _, glob := range []string{"*_vulnerability_findings.sql", "*_vex_subcomponent.sql"} {
+		mustExec(t, pool, readMigration(t, glob))
 	}
 }
 
@@ -185,4 +202,60 @@ func impact(t *testing.T, s *Server, ctx context.Context, cve string) impactResp
 		t.Fatalf("decode impact: %v", err)
 	}
 	return out
+}
+
+// TestGrypeImpactIngestIntegration: a grype attestation recorded with an
+// artifact SHA reaches the CVE impact index on ingest, like trivy (#581).
+func TestGrypeImpactIngestIntegration(t *testing.T) {
+	dsn := os.Getenv("FIDES_TEST_DB_DSN")
+	if dsn == "" {
+		t.Skip("set FIDES_TEST_DB_DSN to run the grype ingest integration test")
+	}
+	pool, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	schema, _ := os.ReadFile(filepath.Join("..", "..", "schema.sql"))
+	if _, err := pool.Exec(string(schema)); err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	applyAttestationValidationMigration(t, pool)
+	for _, m := range []string{"0012_sbom_components.sql", "0018_vulnerabilities_vex.sql"} {
+		mig, _ := os.ReadFile(filepath.Join("..", "db", "migrations", m))
+		if _, err := pool.Exec(string(mig)); err != nil {
+			t.Fatalf("migration %s: %v", m, err)
+		}
+	}
+	applyVEXMigrations(t, pool)
+
+	org, flow, trail := uuid.New(), uuid.New(), uuid.New()
+	sha := strings.Repeat("ab", 32)
+	mustExec(t, pool, `INSERT INTO organizations (id,name) VALUES ($1,$2)`, org, "o-"+org.String()[:8])
+	mustExec(t, pool, `INSERT INTO flows (id,org_id,name,description) VALUES ($1,$2,'f','')`, flow, org)
+	mustExec(t, pool, `INSERT INTO trails (id,flow_id,name) VALUES ($1,$2,'t')`, trail, flow)
+	mustExec(t, pool, `INSERT INTO artifacts (sha256,org_id,trail_id,name,type) VALUES ($1,$2,$3,'app','docker')`, sha, org, trail)
+	t.Cleanup(func() { pool.Exec(`DELETE FROM organizations WHERE id=$1`, org) })
+
+	result, err := evidence.Parse("grype", []byte(`{"matches":[{"vulnerability":{"id":"CVE-2024-77001","severity":"High"},"artifact":{"name":"acme-lib","version":"1.0.0"}}]}`))
+	if err != nil {
+		t.Fatalf("parse grype: %v", err)
+	}
+	payload, _ := json.Marshal(result)
+	body, _ := json.Marshal(reportAttestationReq{TrailID: trail.String(), ArtifactSHA256: sha, Name: "scan", TypeName: "grype", Payload: string(payload)})
+	ctx := auth.WithPrincipal(context.Background(), &auth.Principal{OrgID: org, Role: auth.RoleAdmin, Kind: "session"})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/attestations", bytes.NewReader(body)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	(&Server{DB: pool}).handleReportAttestation(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("record grype attestation: HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	var n int
+	if err := pool.QueryRow(`SELECT count(*) FROM artifact_vulnerabilities WHERE org_id=$1 AND artifact_sha256=$2 AND cve_id='CVE-2024-77001'`, org, sha).Scan(&n); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("artifact_vulnerabilities rows for the grype CVE = %d, want 1", n)
+	}
 }

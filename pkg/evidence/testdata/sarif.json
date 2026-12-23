@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "CodeQL",
+          "semanticVersion": "2.19.0",
+          "rules": [
+            {"id": "acme/sql-injection", "name": "SqlInjection", "properties": {"security-severity": "9.8", "tags": ["security", "external/cwe/cwe-089"]}},
+            {"id": "acme/xss", "name": "Xss", "properties": {"security-severity": "6.1"}},
+            {"id": "acme/style", "name": "Style"},
+            {"id": "acme/vulnerable-dep", "properties": {"security-severity": "NaN"}},
+            {"id": "acme/too-high", "properties": {"security-severity": "11"}},
+            {"id": "acme/negative", "properties": {"security-severity": -1}}
+          ]
+        }
+      },
+      "results": [
+        {"ruleId": "acme/sql-injection", "ruleIndex": 0, "level": "error", "message": {"text": "Query built from user input"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/orders.js"}, "region": {"startLine": 42}}}]},
+        {"ruleId": "acme/sql-injection", "ruleIndex": 0, "level": "error", "message": {"text": "Query built from user input"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/users.js"}, "region": {"startLine": 7}}}]},
+        {"ruleId": "acme/xss", "ruleIndex": 1, "level": "warning", "message": {"text": "Reflected cross-site scripting"}},
+        {"ruleId": "acme/style", "ruleIndex": 2, "level": "note", "message": {"text": "Prefer const"}},
+        {"ruleId": "acme/vulnerable-dep", "ruleIndex": 3, "message": {"text": "acme-parser is affected by CVE-2024-55555"}},
+        {"ruleId": "acme/too-high", "ruleIndex": 4, "level": "error", "message": {"text": "Out-of-range score"}},
+        {"ruleId": "acme/negative", "ruleIndex": 5, "level": "note", "message": {"text": "Negative score"}}
+      ]
+    }
+  ]
+}

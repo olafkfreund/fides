@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -96,6 +98,28 @@ func TestVEXCarriesCVEAndStatus(t *testing.T) {
 	}
 	if !strings.Contains(full, "not_affected") {
 		t.Errorf("request does not carry the status: %q", full)
+	}
+}
+
+func TestVEXImportPostsTheDocument(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "vex.json")
+	if err := os.WriteFile(file, []byte(`{"statements":[],"author":"vendor"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, got := recordingServer(t, `{"imported":0,"warnings":[]}`)
+	handleVEX(cfg(srv), []string{"import", "--file", file})
+
+	if got.method != "POST" || got.path != "/api/v1/vex/openvex" || got.body["author"] != "vendor" {
+		t.Errorf("request = %s %s %q", got.method, got.path, got.raw)
+	}
+}
+
+func TestVEXCarriesSubcomponent(t *testing.T) {
+	srv, got := recordingServer(t, `{}`)
+	handleVEX(cfg(srv), []string{"--cve", "CVE-1", "--status", "fixed", "--subcomponent", "pkg:npm/lodash"})
+
+	if got.body["subcomponent"] != "pkg:npm/lodash" {
+		t.Errorf("request body = %q", got.raw)
 	}
 }
 

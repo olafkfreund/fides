@@ -1,0 +1,64 @@
+{
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2024-66666",
+        "dataSource": "https://nvd.nist.gov/vuln/detail/CVE-2024-66666",
+        "namespace": "alpine:distro:alpine:3.20",
+        "severity": "Critical",
+        "fix": {"versions": ["3.0.2-r0"], "state": "fixed"},
+        "cvss": [
+          {"source": "nvd@nist.gov", "type": "Primary", "version": "3.1", "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "metrics": {"baseScore": 9.8, "exploitabilityScore": 3.9, "impactScore": 5.9}},
+          {"source": "secalert@redhat.com", "type": "Secondary", "version": "3.1", "metrics": {"baseScore": 9.1}}
+        ]
+      },
+      "relatedVulnerabilities": [{"id": "CVE-2024-66666", "namespace": "nvd:cpe"}],
+      "matchDetails": [{"type": "exact-indirect-match", "matcher": "apk-matcher"}],
+      "artifact": {"id": "1a2b3c", "name": "acme-openssl", "version": "3.0.1-r0", "type": "apk", "purl": "pkg:apk/alpine/acme-openssl@3.0.1-r0?arch=x86_64&distro=alpine-3.20"}
+    },
+    {
+      "vulnerability": {
+        "id": "CVE-2024-66666",
+        "namespace": "alpine:distro:alpine:3.20",
+        "severity": "Critical",
+        "fix": {"versions": ["3.0.2-r0"], "state": "fixed"},
+        "cvss": [{"metrics": {"baseScore": 9.8}}]
+      },
+      "relatedVulnerabilities": [],
+      "artifact": {"name": "acme-openssl-libs", "version": "3.0.1-r0", "type": "apk", "purl": "pkg:apk/alpine/acme-openssl-libs@3.0.1-r0?arch=x86_64&distro=alpine-3.20"}
+    },
+    {
+      "vulnerability": {
+        "id": "GHSA-gggg-hhhh-iiii",
+        "namespace": "github:language:javascript",
+        "severity": "High",
+        "fix": {"versions": ["4.19.2", "5.0.1"], "state": "fixed"},
+        "cvss": [{"version": "3.1", "metrics": {"baseScore": 7.5}}]
+      },
+      "relatedVulnerabilities": [{"id": "CVE-2024-77777", "namespace": "nvd:cpe"}, {"id": "GHSA-gggg-hhhh-iiii"}],
+      "artifact": {"name": "acme-express", "version": "4.19.1", "type": "npm", "purl": "pkg:npm/acme-express@4.19.1"}
+    },
+    {
+      "vulnerability": {
+        "id": "CVE-2024-88888",
+        "namespace": "alpine:distro:alpine:3.20",
+        "severity": "Medium",
+        "fix": {"versions": [], "state": "not-fixed"},
+        "cvss": []
+      },
+      "relatedVulnerabilities": [],
+      "artifact": {"name": "acme-curl", "version": "8.9.0-r0", "type": "apk", "purl": "pkg:apk/alpine/acme-curl@8.9.0-r0"}
+    },
+    {
+      "vulnerability": {"id": "CVE-2022-12345", "severity": "Low", "fix": {"versions": [], "state": "wont-fix"}},
+      "artifact": {"name": "acme-busybox", "version": "1.36.1-r0", "type": "apk", "purl": "pkg:apk/alpine/acme-busybox@1.36.1-r0"}
+    },
+    {
+      "vulnerability": {"id": "CVE-2023-99999", "severity": "Negligible", "fix": {"state": "unknown"}},
+      "artifact": {"name": "acme-bash", "version": "5.2.26-r0", "type": "apk"}
+    }
+  ],
+  "source": {"type": "image", "target": {"userInput": "ghcr.io/acme/shop-worker:2.0.0"}},
+  "distro": {"name": "alpine", "version": "3.20.3"},
+  "descriptor": {"name": "grype", "version": "0.84.0", "timestamp": "2026-12-20T10:20:00Z"}
+}

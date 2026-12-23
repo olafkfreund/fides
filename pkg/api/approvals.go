@@ -18,7 +18,6 @@ import (
 	"github.com/lib/pq"
 
 	"fides/pkg/auth"
-	"fides/pkg/db"
 	"fides/pkg/ledger"
 )
 
@@ -300,23 +299,20 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 var errNothingToRevoke = errors.New("no approval to revoke")
 
 // appendApproval appends one entry to the trail's approval chain (#571),
-// serialized per trail like appendAttestation. It fills in the entry's
-// digests, time and hashes.
+// serialized per trail like appendAttestation, and commits its fides/gate
+// refresh event with it (#574). A withdrawal is an entry too, so it refreshes
+// the gate as well. It fills in the entry's digests, time and hashes.
 func (s *Server) appendApproval(ctx context.Context, orgID uuid.UUID, e *ledger.Approval) error {
-	if q, ok := db.QuerierFromContext(ctx); ok {
-		if tx, ok := q.(*sql.Tx); ok {
-			return insertApproval(ctx, tx, orgID, e)
-		}
-	}
-	tx, err := db.BeginTx(ctx, s.DB, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	trailID, err := uuid.Parse(e.TrailID)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err := insertApproval(ctx, tx, orgID, e); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := insertApproval(ctx, tx, orgID, e); err != nil {
+			return err
+		}
+		return enqueueTrailChanged(ctx, tx, orgID, trailID, "approval")
+	})
 }
 
 func insertApproval(ctx context.Context, tx *sql.Tx, orgID uuid.UUID, e *ledger.Approval) error {
