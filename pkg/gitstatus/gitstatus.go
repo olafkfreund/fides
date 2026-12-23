@@ -32,6 +32,20 @@ func (r Repo) OwnerRepo() (string, error) {
 	return parts[0] + "/" + parts[1], nil
 }
 
+// StatusKey is the identity a provider keys a commit status by, lower-cased:
+// GitLab addresses the full project path, the other clients owner/repo
+// (clients.go). Trails with equal keys share one status per commit.
+func (r Repo) StatusKey(provider string) (string, error) {
+	path := r.Path
+	if provider != ProviderGitLab {
+		var err error
+		if path, err = r.OwnerRepo(); err != nil {
+			return "", err
+		}
+	}
+	return strings.ToLower(r.Host + "/" + path), nil
+}
+
 // ParseRepo extracts host and path from an https or scp-style git remote.
 func ParseRepo(raw string) (Repo, error) {
 	raw = strings.TrimSpace(raw)
@@ -46,6 +60,9 @@ func ParseRepo(raw string) (Repo, error) {
 		at := strings.LastIndex(raw, "@")
 		rest := raw[at+1:]
 		colon := strings.Index(rest, ":")
+		if colon < 0 {
+			return Repo{}, fmt.Errorf("could not parse host/path from %q", raw)
+		}
 		host = rest[:colon]
 		path = rest[colon+1:]
 	} else {

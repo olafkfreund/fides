@@ -57,6 +57,7 @@ DECLARE
     'tenant_git_providers',
     'tenant_servicenow_settings',
     'tenant_slack_settings',
+    'tenant_attestation_settings',
     'controls',
     'trail_approvals',
     'logical_environments',

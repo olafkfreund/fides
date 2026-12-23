@@ -31,6 +31,7 @@ func TestAttestationTypeCommands(t *testing.T) {
 		{[]string{"update", "--id", id, "--schema", file}, "PATCH", itemPath, map[string]any{"schema": schema}},
 		{[]string{"update", "--id", id, "--clear-schema", "--jq-rules", "[]"}, "PATCH", itemPath, map[string]any{"schema": "", "jq_rules": []any{}}},
 		{[]string{"delete", "--id", id}, "DELETE", itemPath, nil},
+		{[]string{"schemaless"}, "GET", attestationTypesPath + "/schemaless", nil},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprint(tt.args), func(t *testing.T) {

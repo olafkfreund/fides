@@ -18,3 +18,22 @@ func TestTelemetryHidesAdmissionToken(t *testing.T) {
 		t.Fatalf("metrics must label the admission token route, not the token:\n%s", out)
 	}
 }
+
+func TestAdmissionWouldDenyCounter(t *testing.T) {
+	c := &MetricsCollector{}
+	c.AdmissionWouldDeny("no_evidence")
+	c.AdmissionWouldDeny("no_evidence")
+	c.AdmissionWouldDeny("unpinned")
+	rec := httptest.NewRecorder()
+	c.PrometheusExporter(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		"# TYPE fides_admission_would_deny_total counter\n",
+		"fides_admission_would_deny_total{check=\"no_evidence\"} 2\n",
+		"fides_admission_would_deny_total{check=\"unpinned\"} 1\n",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics missing %q:\n%s", want, body)
+		}
+	}
+}
