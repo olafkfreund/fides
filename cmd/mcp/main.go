@@ -123,27 +123,29 @@ func main() {
 
 func runMCP(args []string) {
 	flags := flag.NewFlagSet("fides-mcp", flag.ExitOnError)
-	readOnlyMode := flags.Bool("read-only", false, "disable tools that change state (overrides FIDES_MCP_READ_ONLY)")
+	readOnly := flags.Bool("read-only", false, "disable tools that change state (overrides FIDES_MCP_READ_ONLY)")
+	write := flags.Bool("write", false, "enable tools that change state (overrides FIDES_MCP_WRITE)")
 	if err := flags.Parse(args); err != nil {
 		return
 	}
-	explicitMode := false
-	flags.Visit(func(option *flag.Flag) {
-		if option.Name == "read-only" {
-			explicitMode = true
-		}
-	})
-	if value := os.Getenv("FIDES_MCP_READ_ONLY"); !explicitMode && value != "" {
-		enabled, err := strconv.ParseBool(value)
-		if err != nil {
-			log.Fatal("FIDES_MCP_READ_ONLY must be a boolean")
-		}
-		*readOnlyMode = enabled
-	}
+	readOnlySet := boolSetting(flags, "read-only", "FIDES_MCP_READ_ONLY", readOnly)
+	boolSetting(flags, "write", "FIDES_MCP_WRITE", write)
 
 	// Redirect standard logging to stderr since stdout/stdin is used for JSON-RPC
 	log.SetOutput(os.Stderr)
-	log.Println("Starting Fides MCP Server...")
+	if readOnlySet && !*readOnly {
+		log.Println("FIDES_MCP_READ_ONLY=false no longer enables write tools; set FIDES_MCP_WRITE=true or --write")
+	}
+	// #573: the server's static token acts as Admin; only service-account keys are accepted.
+	if token := os.Getenv("FIDES_API_TOKEN"); token != "" && !strings.HasPrefix(token, "fides_") {
+		log.Fatal("FIDES_API_TOKEN must be a service-account key (fides_…); the server's static token acts as Admin")
+	}
+	readOnlyMode := !*write || *readOnly
+	if readOnlyMode {
+		log.Println("Starting Fides MCP Server... (read-only mode)")
+	} else {
+		log.Println("Starting Fides MCP Server... (write mode)")
+	}
 
 	serverURL := os.Getenv("FIDES_SERVER_URL")
 	if serverURL == "" {
@@ -169,8 +171,32 @@ func runMCP(args []string) {
 			continue
 		}
 
-		handleRequest(&req, serverURL, *readOnlyMode)
+		handleRequest(&req, serverURL, readOnlyMode)
 	}
+}
+
+// boolSetting resolves a switch: an explicit flag wins, else a non-empty env
+// value, else the flag default. It reports whether either was given.
+func boolSetting(flags *flag.FlagSet, name, env string, value *bool) bool {
+	explicit := false
+	flags.Visit(func(option *flag.Flag) {
+		if option.Name == name {
+			explicit = true
+		}
+	})
+	if explicit {
+		return true
+	}
+	raw := os.Getenv(env)
+	if raw == "" {
+		return false
+	}
+	enabled, err := strconv.ParseBool(raw)
+	if err != nil {
+		log.Fatal(env + " must be a boolean")
+	}
+	*value = enabled
+	return true
 }
 
 func handleRequest(req *JsonRpcRequest, serverURL string, readOnlyMode bool) {
@@ -478,7 +504,7 @@ func handleToolCall(reqId interface{}, params ToolCallParams, serverURL string, 
 	case index < 0:
 		refusal = "Unknown tool: " + params.Name
 	case readOnlyMode && toolRegistry[index].effect != readOnly:
-		refusal = "Tool is disabled in read-only mode: " + params.Name
+		refusal = "Tool is disabled in read-only mode: " + params.Name + "; start fides-mcp with FIDES_MCP_WRITE=true or --write to enable write tools"
 	}
 	if refusal != "" {
 		sendResponse(reqId, ToolCallResult{IsError: true, Content: []TextContent{{Type: "text", Text: refusal}}})
@@ -773,6 +799,8 @@ func readDocResource(uri, serverURL string) (string, error) {
 }
 
 func setAuthHeaders(req *http.Request) {
+	// #573: asks the API to cap this client's principal at Writer.
+	req.Header.Set("X-Fides-Client", "fides-mcp")
 	if token := os.Getenv("FIDES_API_TOKEN"); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
