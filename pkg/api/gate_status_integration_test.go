@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -87,7 +88,7 @@ func publishOnce(t *testing.T, g *gateFixture, trail string) gitstatus.GateResul
 	t.Helper()
 	var got *gitstatus.GateResult
 	err := g.server.PublishGate(context.Background(), uuid.MustParse(g.own["org"]), uuid.MustParse(trail),
-		func(r gitstatus.GateResult) error { got = &r; return nil })
+		gitstatus.ProviderGitHub, func(r gitstatus.GateResult) error { got = &r; return nil })
 	if err != nil {
 		t.Fatalf("PublishGate: %v", err)
 	}
@@ -119,7 +120,8 @@ func TestIntegrationPublishGate(t *testing.T) {
 	})
 
 	t.Run("serialised", func(t *testing.T) {
-		trail := g.green(t, flow, gateRepo, g.commit(), 0)
+		commit := g.commit()
+		trail := g.green(t, flow, gateRepo, commit, 0)
 		org, id := uuid.MustParse(g.own["org"]), uuid.MustParse(trail)
 
 		entered := make(chan gitstatus.GateResult, 1)
@@ -129,7 +131,7 @@ func TestIntegrationPublishGate(t *testing.T) {
 		defer unblock()
 		errA := make(chan error, 1)
 		go func() {
-			errA <- g.server.PublishGate(context.Background(), org, id, func(r gitstatus.GateResult) error {
+			errA <- g.server.PublishGate(context.Background(), org, id, gitstatus.ProviderGitHub, func(r gitstatus.GateResult) error {
 				entered <- r
 				<-release
 				return nil
@@ -148,7 +150,7 @@ func TestIntegrationPublishGate(t *testing.T) {
 		gotB := make(chan gitstatus.GateResult, 1)
 		errB := make(chan error, 1)
 		go func() {
-			errB <- g.server.PublishGate(context.Background(), org, id, func(r gitstatus.GateResult) error {
+			errB <- g.server.PublishGate(context.Background(), org, id, gitstatus.ProviderGitHub, func(r gitstatus.GateResult) error {
 				gotB <- r
 				return nil
 			})
@@ -156,7 +158,13 @@ func TestIntegrationPublishGate(t *testing.T) {
 
 		waiting := 0
 		for deadline := time.Now().Add(10 * time.Second); waiting != 1 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			if err := g.pool.QueryRow(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiting); err != nil {
+			// Only a waiter on this commit's gate lock, in this database, counts.
+			if err := g.pool.QueryRow(`WITH k AS (SELECT hashtextextended('gate-status:' || lower($1), 0) AS v)
+				SELECT count(*) FROM pg_locks, k
+				WHERE locktype = 'advisory' AND NOT granted
+				  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				  AND classid::bigint = (k.v >> 32) & 4294967295 AND objid::bigint = k.v & 4294967295
+				  AND objsubid = 1`, commit).Scan(&waiting); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -203,9 +211,19 @@ func TestIntegrationPublishGate(t *testing.T) {
 		other := g.trail(t, f1, "https://github.com/acme/other.git", commit, 20)
 		g.attest(t, other, "sast", false)
 
+		// A malformed remote on the same commit is skipped, never a panic.
+		g.trail(t, f2, "user:pw@host-without-colon", commit, 30)
+
 		ok := gitstatus.GateResult{Approved: true, Trails: 2}
 		wantGate(t, publishOnce(t, g, t3), ok)
 		wantGate(t, publishOnce(t, g, t1), ok)
+
+		// GitHub posts to owner/repo, so a deeper path of the same repository
+		// shares the status and its failing trail counts.
+		deep := g.trail(t, g.flow(t), "https://github.com/acme/app/extra.git", commit, 0)
+		g.attest(t, deep, "sast", false)
+		wantGate(t, publishOnce(t, g, t1),
+			gitstatus.GateResult{Trails: 3, Held: 1, Failed: 1, Missing: 1, NoApproval: 1})
 	})
 }
 
@@ -265,5 +283,38 @@ func TestIntegrationApprovalEnqueuesTrailChanged(t *testing.T) {
 	serveMutation(t, g.handler, "POST /api/v1/trails/"+second+"/approvals", body, writer, 500, "")
 	if n := countRows(t, g.pool, `SELECT count(*) FROM trail_approvals WHERE trail_id = $1`, second); n != 0 {
 		t.Fatalf("approval rows after a failed enqueue = %d, want 0", n)
+	}
+}
+
+func TestIntegrationTrailCreationEnqueuesTrailChanged(t *testing.T) {
+	g := newGateFixture(t)
+	t.Setenv("FIDES_EVENTS_ENABLED", "true") // after the fixture, which turns events off
+	commit := g.commit()
+	first := g.green(t, g.own["flow"], gateRepo, commit, -10)
+	wantGate(t, publishOnce(t, g, first), gitstatus.GateResult{Approved: true, Trails: 1})
+
+	// A re-run of the same flow and commit that never records evidence.
+	body := fmt.Sprintf(`{"flow_id":%q,"name":"rerun","git_repository":%q,"git_commit":%q}`, g.own["flow"], gateRepo, commit)
+	rec := serveMutation(t, g.handler, "POST /api/v1/trails", body, g.sessions[auth.RoleWriter], 201, "")
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("create trail: %v %s", err, rec.Body.String())
+	}
+	if n := countRows(t, g.pool, `SELECT count(*) FROM integration_events
+		WHERE event_type = 'trail.changed' AND org_id = $1 AND payload->>'trail_id' = $2
+		AND payload->>'cause' = 'trail'`, g.own["org"], created.ID); n != 1 {
+		t.Fatalf("trail creation trail.changed events = %d, want 1", n)
+	}
+	// The evidence-less re-run supersedes the green run: both controls are missing.
+	wantGate(t, publishOnce(t, g, created.ID),
+		gitstatus.GateResult{Trails: 1, Held: 1, Missing: 2, NoApproval: 1})
+
+	// A trail without a commit has nothing to gate and enqueues nothing.
+	serveMutation(t, g.handler, "POST /api/v1/trails", fmt.Sprintf(`{"flow_id":%q,"name":"no-commit"}`, g.own["flow"]),
+		g.sessions[auth.RoleWriter], 201, "")
+	if n := countRows(t, g.pool, `SELECT count(*) FROM integration_events WHERE event_type = 'trail.changed'`); n != 1 {
+		t.Fatalf("trail.changed events = %d after a commit-less trail, want 1", n)
 	}
 }

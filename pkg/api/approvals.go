@@ -16,8 +16,6 @@ import (
 
 	"fides/pkg/auth"
 	"fides/pkg/db"
-	"fides/pkg/events"
-	"fides/pkg/gitstatus"
 )
 
 func approverIdentity(p *auth.Principal) string {
@@ -221,12 +219,8 @@ func (s *Server) recordApprovalTx(ctx context.Context, orgID, trailID uuid.UUID,
 		orgID, trailID, approver, kind, reason, role, delegatedBy); err != nil {
 		return err
 	}
-	if os.Getenv("FIDES_EVENTS_ENABLED") == "true" {
-		if err := events.Enqueue(ctx, tx, orgID, gitstatus.TrailChangedEventType, map[string]any{
-			"trail_id": trailID.String(), "cause": "approval",
-		}); err != nil {
-			return err
-		}
+	if err := enqueueTrailChanged(ctx, tx, orgID, trailID, "approval"); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

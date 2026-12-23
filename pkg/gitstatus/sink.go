@@ -54,7 +54,9 @@ type GateResult struct {
 
 // GatePublisher computes the gate verdict for the commit of trailID and hands
 // it to publish, serialised per commit so an older verdict cannot land last.
-type GatePublisher func(ctx context.Context, orgID, trailID uuid.UUID, publish func(GateResult) error) error
+// provider is the matched provider, which decides the repository identity
+// (Repo.StatusKey) the trails are grouped by.
+type GatePublisher func(ctx context.Context, orgID, trailID uuid.UUID, provider string, publish func(GateResult) error) error
 
 // Sink posts commit statuses for compliance.evaluated and trail.changed events.
 type Sink struct {
@@ -124,7 +126,7 @@ func (s *Sink) Deliver(ctx context.Context, ev events.Event) error {
 
 	target := s.baseURL + "/?trail=" + p.TrailID
 	if ev.Type == TrailChangedEventType {
-		return s.Gate(ctx, ev.OrgID, trailID, func(g GateResult) error {
+		return s.Gate(ctx, ev.OrgID, trailID, cfg.Provider, func(g GateResult) error {
 			return PostStatus(ctx, s.client, cfg.Provider, cfg.APIBase, cfg.Token, repo, tg.Commit, Verdict{
 				Compliant:   g.Approved,
 				Context:     "fides/gate",
@@ -145,7 +147,7 @@ func (s *Sink) Deliver(ctx context.Context, ev events.Event) error {
 
 func matchProvider(providers []ProviderConfig, host string) (ProviderConfig, bool) {
 	for _, p := range providers {
-		if p.Host == host {
+		if strings.EqualFold(p.Host, host) { // hostnames are case-insensitive
 			return p, true
 		}
 	}

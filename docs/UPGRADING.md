@@ -26,10 +26,16 @@ that can bite an existing deployment get written down.
   commit but should not gate merges (a nightly scan, say) must not set
   `git_commit` on its trails, or must pass the gate. A re-run of a flow
   replaces that flow's earlier trail for the commit.
-- **Refresh.** The status is recomputed on every attestation and every
-  recorded approval on any of the commit's trails. Creating a waiver or
+- **One tenant per repository.** Each Fides tenant computes `fides/gate` from
+  its own trails and posts it with its own provider token, and the provider
+  keeps whichever post came last. Connect a repository to one tenant only:
+  two tenants posting to the same repository and commit overwrite each
+  other's verdict.
+- **Refresh.** The status is recomputed on every attestation, every recorded
+  approval and every new trail with a commit on any of the commit's trails. Creating a waiver or
   editing a control refreshes it only on the next attestation or approval.
-- **New `trail.changed` event.** Each attestation and approval commits one.
+- **New `trail.changed` event.** Each attestation, approval and trail created
+  with a commit commits one.
   Webhooks subscribed to all event types and the Splunk/OTLP forwarders
   receive it.
 - **Switch off.** `FIDES_GITSTATUS_GATE=false` stops `fides/gate` posts.

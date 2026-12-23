@@ -13,6 +13,8 @@ reviewers:
   - codex        # plan review (agent-team on)
   - codex-diff   # diff review (agent-team on)
 files:
+  - pkg/api/server.go  # trail create enqueues trail.changed (codex-diff r1 F1; added under the owner pre-approval)
+  - pkg/gitstatus/gitstatus.go  # ParseRepo error, StatusKey, case-insensitive host (codex-diff r1 F2, F3, F5)
   - pkg/api/snapshot_rls_integration_test.go  # outbox counts gain trail.changed (Deviation 6; added under the owner pre-approval)
   - intent/2026-12-23-574-gate-verdict-status.md
   - spec/2026-12-23-574-gate-verdict-status.md
@@ -387,6 +389,28 @@ Decisions (spec D1–D5):
    `trail.changed` as well as `compliance.evaluated`, as D2 intends. This
    file is not in `files:`, which needs a re-approved frontmatter edit.
 
+7. Diff review r1 F1: creating a trail with a commit also enqueues
+   `trail.changed` (new cause `trail`), in the create's transaction. It
+   uses a new helper, `inTx`, which reuses the request's transaction or opens
+   a READ COMMITTED one; `appendAttestation` now uses `inTx` too, with the
+   same behaviour. This touches `pkg/api/server.go` (`handleCreateTrail`
+   and the inbound webhook trail insert), which is not in `files:`.
+8. Diff review r1 F2/F3: `GatePublisher` gets a `provider` argument. Trails
+   are grouped by the new `Repo.StatusKey(provider)`: the lower-cased host
+   plus the full path for GitLab, or `owner/repo` for the other providers,
+   exactly what each client posts to. This replaces the host-and-path match
+   of Deviation 2. `matchProvider` compares hosts case-insensitively, which
+   also applies to `fides/compliance`, so a mixed-case remote now gets that
+   status where it was skipped before.
+9. Diff review r1 F5: `ParseRepo` returns an error instead of panicking on an
+   scp-style remote with no `:` after the `@`. This touches
+   `pkg/gitstatus/gitstatus.go`, which is not in `files:`.
+10. Diff review r1 F6: `PublishGate` runs in `gateScope`, which is
+    `WithOrgScope` with `sql.LevelReadCommitted`. I did not change
+    `WithOrgScope` itself, because its 17 other callers do not need it.
+11. Diff review r1 F4: the cross-tenant overwrite is handled in the docs, not
+    in code (see Review triage).
+
 ## Evidence
 
 - 1 red: `go test -count=1 ./pkg/gitstatus/ -run 'TestSink|TestGateDescription' -v` → FAIL fides/pkg/gitstatus [build failed] (undefined: GateResult, TrailChangedEventType)
@@ -411,6 +435,16 @@ Decisions (spec D1–D5):
 - O5: `go test -count=1 ./pkg/gitstatus/ -run TestSinkWithoutGate -v` → PASS
 - O6: docs/UPGRADING.md
 
+- 1: `go test -count=1 ./pkg/gitstatus/ -v` → ok fides/pkg/gitstatus; PASS includes TestParseRepo (malformed scp remotes), TestStatusKey, TestSinkGateMixedCaseHost
+- 3 red: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationTrailCreationEnqueuesTrailChanged$' -v` with the trail-creation enqueue replaced by `return nil` → FAIL: trail creation trail.changed events = 0, want 1
+- 2 red: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationPublishGate$/^commit$' -v` with the parser's colon check removed → panic: runtime error: slice bounds out of range [:-1]
+- 2 red: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationPublishGate$/^serialised$' -v` with the lock statement replaced (filtered pg_locks query) → FAIL: B is not waiting on the gate lock (0 waiters)
+- 2: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegration(PublishGate|AttestationEnqueuesTrailChanged|ApprovalEnqueuesTrailChanged|TrailCreationEnqueuesTrailChanged)$' -v` (fresh container) → ok; all PASS, subtests verdict, serialised, commit
+- 6: `go build ./... && go vet ./... && go test -p 1 -count=1 ./...` → exit 0, 32 packages ok
+- 6: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high ./...` → exit 0, Issues: 0
+- 6: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 -timeout 30m ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v` → exit 0, 60 PASS, 0 FAIL, 0 SKIP, the four gate TestIntegration tests PASS
+- 5: `markdownlint-cli2 docs/UPGRADING.md docs/features.md web/features.md` → Summary: 0 error(s); `scripts/check-docs-web-parity.sh` → exit 0
+
 ## Review triage
 
 - codex r1: 7 findings
@@ -421,3 +455,12 @@ Decisions (spec D1–D5):
 - codex r1 F5 [blocker] the O4 test can pass without proving freshness or lock waiting => fixed (plan: `serialised` subtest seeds a green approved trail, asserts A got green, commits a failure, proves B waits via `pg_locks`, then B gets red; lock-removed red runs that subtest alone)
 - codex r1 F6 [blocker] a gate failure retries the whole delivery and can overwrite a newer `fides/compliance` with an older payload => fixed (plan: gate rides its own `trail.changed` event, so its deliveries and retries are separate rows; `TestSinkComplianceUnchanged` proves `compliance.evaluated` never calls the gate)
 - codex r1 F7 rollback only warns for the full revert and wrongly says pending events reach catch-all webhooks only => fixed (plan: Rollback changes branch protection first for both paths and names the Splunk/OTLP forwarders)
+- codex-diff r1: 8 findings
+- codex-diff r1 F1 [blocker] a new trail that supersedes a passing run does not refresh the gate => fixed (pkg/api/server.go: trail create and inbound-webhook trail insert enqueue `trail.changed` in their transaction when a commit is set; TestIntegrationTrailCreationEnqueuesTrailChanged covers an evidence-less re-run turning a green commit red)
+- codex-diff r1 F2 [blocker] gate provider routing matches hosts case-sensitively while aggregation does not => fixed (pkg/gitstatus/sink.go: `matchProvider` uses `strings.EqualFold`; TestSinkGateMixedCaseHost delivers from a mixed-case trail)
+- codex-diff r1 F3 [blocker] the aggregation key differs from the provider's repository key (owner/repo for GitHub, Bitbucket, Azure) => fixed (pkg/gitstatus/gitstatus.go: `Repo.StatusKey(provider)` used for both grouping and the event trail, with the provider passed through `GatePublisher`; TestStatusKey and the deep-path case in the `commit` subtest)
+- codex-diff r1 F4 [blocker] two tenants on one repository and SHA overwrite each other's required gate => fixed (docs/UPGRADING.md, docs/features.md, web/features.md: a repository is connected to one tenant only. Smallest safe choice: a post needs that tenant's own provider token with status-write on the repository, so no tenant gains a capability it lacks; pooling evidence across orgs would cross the RLS boundary; per-tenant contexts would break the single required check name)
+- codex-diff r1 F5 [blocker] `ParseRepo` can panic on a malformed scp remote stored on another trail => fixed (pkg/gitstatus/gitstatus.go: error instead of an out-of-range slice; TestParseRepo malformed cases and a malformed trail in the `commit` subtest; red was a panic)
+- codex-diff r1 F6 the publishing transaction does not set READ COMMITTED explicitly => fixed (pkg/api/change_gate.go: `gateScope` begins with `sql.LevelReadCommitted`)
+- codex-diff r1 F7 the serialisation test counts every ungranted advisory lock in the cluster => fixed (pkg/api/gate_status_integration_test.go: filters `pg_locks` by the current database and the classid/objid of this commit's gate key)
+- codex-diff r1 F8 the code commit added `snapshot_rls_integration_test.go` to `files:` without a recorded approval => fixed (5c1434f)

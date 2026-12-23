@@ -732,7 +732,17 @@ func (s *Server) handleCreateTrail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `INSERT INTO trails (id, flow_id, name, git_repository, git_commit, git_branch, git_message, git_committed_at, tags, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
-	_, err = s.q(r.Context()).ExecContext(r.Context(), query, trail.ID, trail.FlowID, trail.Name, trail.GitRepository, trail.GitCommit, trail.GitBranch, trail.GitMessage, committedAt, marshalJSONB(trail.Tags), trail.CreatedAt)
+	orgID, _ := principalOrg(r)
+	err = s.inTx(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(r.Context(), query, trail.ID, trail.FlowID, trail.Name, trail.GitRepository, trail.GitCommit, trail.GitBranch, trail.GitMessage, committedAt, marshalJSONB(trail.Tags), trail.CreatedAt); err != nil {
+			return err
+		}
+		if trail.GitCommit == "" {
+			return nil
+		}
+		// A new run can supersede its flow's earlier trail for the commit (#574).
+		return enqueueTrailChanged(r.Context(), tx, orgID, trail.ID, "trail")
+	})
 	if err != nil {
 		// A duplicate trail name for the flow (UNIQUE(flow_id, name)) is a
 		// client error, not a server fault — return 409 rather than 500.
@@ -931,7 +941,10 @@ func (s *Server) handleInboundWebhook(w http.ResponseWriter, r *http.Request) {
 			`INSERT INTO trails (id, flow_id, name, git_repository, git_commit, git_branch, git_message)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 			trailID, flowID, name, ti.Repository, commit, ti.Branch, ti.Message)
-		return e
+		if e != nil || commit == "" {
+			return e
+		}
+		return enqueueTrailChanged(r.Context(), tx, orgID, trailID, "trail")
 	})
 	if err != nil {
 		internalError(w, err)

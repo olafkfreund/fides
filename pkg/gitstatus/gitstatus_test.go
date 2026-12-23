@@ -38,6 +38,12 @@ func TestParseRepo(t *testing.T) {
 			t.Errorf("ParseRepo(%q) = {%s %s}, want {%s %s}", c.in, r.Host, r.Path, c.host, c.path)
 		}
 	}
+	// Malformed scp-style remotes are errors, not panics (stored trail input, #574).
+	for _, bad := range []string{"user:pw@host-without-colon", "a:b@", "x:@y"} {
+		if _, err := ParseRepo(bad); err == nil {
+			t.Errorf("ParseRepo(%q) should fail", bad)
+		}
+	}
 	if _, err := ParseRepo(""); err == nil {
 		t.Errorf("empty url should error")
 	}
@@ -252,7 +258,7 @@ func gateSink(srv *httptest.Server, provider string, gate GatePublisher) *Sink {
 }
 
 func fixedGate(g GateResult, called *int) GatePublisher {
-	return func(_ context.Context, _, _ uuid.UUID, publish func(GateResult) error) error {
+	return func(_ context.Context, _, _ uuid.UUID, _ string, publish func(GateResult) error) error {
 		if called != nil {
 			*called++
 		}
@@ -328,7 +334,7 @@ func TestSinkWithoutGate(t *testing.T) {
 func TestSinkGateErrorFails(t *testing.T) {
 	srv, got := recordingProvider(t, ProviderGitHub)
 	boom := fmt.Errorf("gate unavailable")
-	s := gateSink(srv, ProviderGitHub, func(context.Context, uuid.UUID, uuid.UUID, func(GateResult) error) error { return boom })
+	s := gateSink(srv, ProviderGitHub, func(context.Context, uuid.UUID, uuid.UUID, string, func(GateResult) error) error { return boom })
 	if err := s.Deliver(context.Background(), trailEvent(TrailChangedEventType, nil)); err != boom {
 		t.Fatalf("Deliver = %v, want %v", err, boom)
 	}
@@ -356,5 +362,45 @@ func TestGateDescription(t *testing.T) {
 	big := gateDescription(GateResult{Trails: 999999, Held: 999999, Failed: 999999999, Missing: 999999999, NoApproval: 999999})
 	if len(big) > 140 {
 		t.Fatalf("description is %d characters, over GitHub's 140: %q", len(big), big)
+	}
+}
+
+func TestStatusKey(t *testing.T) {
+	for _, tc := range []struct{ provider, remote, want string }{
+		{ProviderGitHub, "https://GitHub.com/Acme/App.git", "github.com/acme/app"},
+		{ProviderGitHub, "https://github.com/acme/app/extra.git", "github.com/acme/app"}, // client posts to owner/repo
+		{ProviderAzureDevOps, "https://dev.azure.com/org/proj/_git/repo", "dev.azure.com/org/proj"},
+		{ProviderGitLab, "https://gitlab.com/group/sub/project.git", "gitlab.com/group/sub/project"},
+	} {
+		r, err := ParseRepo(tc.remote)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.StatusKey(tc.provider); err != nil || got != tc.want {
+			t.Errorf("StatusKey(%s, %s) = %q, %v; want %q", tc.provider, tc.remote, got, err, tc.want)
+		}
+	}
+	r, _ := ParseRepo("https://github.com/solo")
+	if _, err := r.StatusKey(ProviderGitHub); err == nil {
+		t.Error("a one-segment GitHub path has no status key")
+	}
+}
+
+func TestSinkGateMixedCaseHost(t *testing.T) {
+	srv, got := recordingProvider(t, ProviderGitHub)
+	var gotProvider string
+	s := NewSink(fakeLoader{
+		providers: []ProviderConfig{{Provider: ProviderGitHub, Host: "github.com", APIBase: srv.URL, Token: "t"}},
+		trail:     TrailGit{Repository: "https://GitHub.COM/acme/widgets.git", Commit: "abc"},
+	}, "https://fides.example.com")
+	s.Gate = func(_ context.Context, _, _ uuid.UUID, provider string, publish func(GateResult) error) error {
+		gotProvider = provider
+		return publish(GateResult{Trails: 1, Held: 1, Failed: 1})
+	}
+	if err := s.Deliver(context.Background(), trailEvent(TrailChangedEventType, nil)); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if len(*got) != 1 || (*got)[0].context != "fides/gate" || gotProvider != ProviderGitHub {
+		t.Fatalf("mixed-case host: posted %v, provider %q; want one fides/gate via github", *got, gotProvider)
 	}
 }

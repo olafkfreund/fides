@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"os"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 
 	"fides/pkg/db"
+	"fides/pkg/events"
 	"fides/pkg/gitstatus"
 )
 
@@ -261,8 +262,8 @@ func (s *Server) handleChangeGate(w http.ResponseWriter, r *http.Request) {
 // The verdict counts, in the org, the newest trail of each flow with the same
 // commit and repository: a re-run supersedes its own flow's earlier run, and
 // every flow that recorded the commit must pass.
-func (s *Server) PublishGate(ctx context.Context, orgID, trailID uuid.UUID, publish func(gitstatus.GateResult) error) error {
-	return db.WithOrgScope(ctx, s.DB, orgID.String(), func(tx *sql.Tx) error {
+func (s *Server) PublishGate(ctx context.Context, orgID, trailID uuid.UUID, provider string, publish func(gitstatus.GateResult) error) error {
+	return gateScope(ctx, s.DB, orgID.String(), func(tx *sql.Tx) error {
 		var repoURL, commit string
 		err := tx.QueryRowContext(ctx,
 			`SELECT COALESCE(git_repository, ''), COALESCE(git_commit, '') FROM trails WHERE id = $1`, trailID).
@@ -274,6 +275,12 @@ func (s *Server) PublishGate(ctx context.Context, orgID, trailID uuid.UUID, publ
 			return err
 		}
 		repo, err := gitstatus.ParseRepo(repoURL)
+		if err != nil {
+			return err
+		}
+		// Group by the provider's own repository identity, so every trail that
+		// would post to the same provider status is counted together.
+		key, err := repo.StatusKey(provider)
 		if err != nil {
 			return err
 		}
@@ -304,7 +311,10 @@ func (s *Server) PublishGate(ctx context.Context, orgID, trailID uuid.UUID, publ
 				continue
 			}
 			other, perr := gitstatus.ParseRepo(r)
-			if perr != nil || !strings.EqualFold(other.Host, repo.Host) || !strings.EqualFold(other.Path, repo.Path) {
+			if perr != nil {
+				continue // malformed remote: it can never post a status
+			}
+			if k, kerr := other.StatusKey(provider); kerr != nil || k != key {
 				continue
 			}
 			seen[flow] = true
@@ -344,4 +354,52 @@ func (s *Server) PublishGate(ctx context.Context, orgID, trailID uuid.UUID, publ
 		res.Approved = res.Trails > 0 && res.Held == 0
 		return publish(res)
 	})
+}
+
+// gateScope is db.WithOrgScope with READ COMMITTED set explicitly: a publisher
+// that waited on the gate lock must read what was committed meanwhile, whatever
+// the role's default isolation. Unlike WithOrgScope, it spans the provider call.
+func gateScope(ctx context.Context, pool *sql.DB, org string, fn func(*sql.Tx) error) error {
+	tx, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "SELECT set_config('app.current_org', $1, true)", org); err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// enqueueTrailChanged commits a fides/gate refresh with the write that changed
+// a trail's gate inputs (#574). x must be that write's transaction.
+func enqueueTrailChanged(ctx context.Context, x events.Execer, orgID, trailID uuid.UUID, cause string) error {
+	if os.Getenv("FIDES_EVENTS_ENABLED") != "true" {
+		return nil
+	}
+	return events.Enqueue(ctx, x, orgID, gitstatus.TrailChangedEventType, map[string]any{
+		"trail_id": trailID.String(), "cause": cause,
+	})
+}
+
+// inTx runs fn in the request's transaction when one is pinned, otherwise in a
+// new READ COMMITTED transaction that it commits.
+func (s *Server) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	if q, ok := db.QuerierFromContext(ctx); ok {
+		if tx, ok := q.(*sql.Tx); ok {
+			return fn(tx)
+		}
+	}
+	tx, err := db.BeginTx(ctx, s.DB, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
