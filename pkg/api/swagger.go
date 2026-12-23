@@ -599,6 +599,9 @@ const SwaggerJSON = `{
                 }
               }
             }
+          },
+          "403": {
+            "description": "The type_name is reserved for the server: segregation-of-duties, flag.changed, servicenow-change, branch-protection, cra.submission"
           }
         }
       }
