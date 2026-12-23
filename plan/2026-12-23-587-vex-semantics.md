@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 587
 spec: spec/2026-12-23-587-vex-semantics.md
 tiers:
