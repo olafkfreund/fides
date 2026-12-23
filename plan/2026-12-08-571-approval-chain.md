@@ -666,6 +666,19 @@ design.
   peer of `@mcp-b/webmcp-ts-sdk` that Turbopack still resolves. Not fixed
   here (out of scope; a `package.json` change). Compilation of this change
   was proven in a scratch copy with that peer added (Evidence 7).
+- **codex-diff r1 F2, rollout.** Fixed in the docs only. The old reader
+  cannot be changed, and preventing the overlap in code would mean setting
+  `strategy: Recreate` on `fides-server` in `kubernetes/fides-deploy.yaml`,
+  which is outside `files:` and is a deploy decision. Without that change the
+  drain is a manual step before merging.
+- **codex-diff r1 F5, new invariant.** The trigger now also checks INSERT, so
+  an approval must reference a trail in its own organization. The signed-audit
+  test seeded a foreign-org row on purpose. It now seeds that row with the
+  trigger disabled, as pre-upgrade data, which keeps the export's org-filter
+  coverage. Pre-upgrade rows that break the invariant are not cleaned up.
+- **codex-diff r1 F7, schema.** `trail_approvals.created_at` becomes NOT
+  NULL (the down script makes it nullable again). `schema.sql` is unchanged,
+  because `0001_init.sql` must stay byte-identical to it.
 
 ## Evidence
 
@@ -714,6 +727,10 @@ design.
 - 9: `go test -p 1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (keyword DSN, postgres:15-alpine on 55471) → all 5 packages ok, 716 PASS, 0 FAIL, 0 SKIP
 - 9: `go test -p 1 ./pkg/api/ -count=1 -timeout 30m` with the DSN (incl. TestChangeGateHonoursException and the delegation tests) → ok
 - 9: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high -quiet ./...` → rc 0, no issues
+- r1 red: with the committed (HEAD) `0035_trail_approval_chain.sql`, `.down.sql`, `change_gate.go` and `sod.go` put back temporarily, `go test -p 1 ./pkg/api/ -run '^TestIntegrationApprovalChain(UnderRLS)?$/^(trigger|sod-collision|rollback-cycle|rollback-two-tenants)$' -count=1 -v` (Postgres on `-p 127.0.0.1::5432`) → FAIL for each finding: `TRUNCATE: err = <nil>` (F3, also as the owner under RLS); `nested delete with both parents present: err = <nil>` and `approval on another tenant's trail: err = <nil>` (F5); `live collision: sod-571 failed=false approved=true` (F4); `a legacy row kept a NULL created_at` (F7); `down script as the owner under forced RLS: pq: could not create unique index "trail_approvals_trail_id_approved_by_key" (23505)` (F1). Fix files restored afterwards
+- r1: `go test ./pkg/ledger -run Approval -count=1` → ok; the fixed vector `47b5c8b8…6e7705` was cross-checked outside Go (Python sha256 over the `<len>:<field>` framing) (F8)
+- r1: `go test -p 1 ./pkg/api/ -run '^TestIntegrationApprovalChain(UnderRLS)?$' -count=3 -v` → ok, 40 PASS per run, incl. the new `TestIntegrationApprovalChainUnderRLS` (NOBYPASSRLS role owns `trail_approvals` and the trigger function, `ApplyRLS` forces RLS: tenant-scoped refusals, TRUNCATE, a genuine trail cascade, the down script with two tenants and no tenant set, then `db.Migrate` as that role with untimed legacy rows in both tenants)
+- r1: `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` (no DSN) → 32 packages ok; the CI integration command → 5 packages ok, 721 PASS, 0 FAIL, 0 SKIP; `go test -p 1 ./pkg/api/ -count=1 -timeout 30m` with the DSN → ok; gosec (pinned) → rc 0; docs parity → 0; `markdownlint-cli2 docs/UPGRADING.md` → 0 errors
 
 ## Review triage
 
@@ -726,3 +743,12 @@ design.
 - codex r1 F6 the switch-flip test wrote separate rows per mode, and case 5 depended on case 4 => fixed (plan: `delegated-flip` records one delegated row and one session row with the switch off, then flips the same rows: 2 → 1; every case has its own trail and setup)
 - codex r1 F7 the public interfaces lacked behavioural acceptance checks => fixed for the API, CLI and pack (plan: `revoke/row` asserts GET returns the approve and revoke with digests; step 6 adds a real POST → signed export → `auditpack.Verify` subtest in `TestSignedAuditPackIntegration`; step 7 extends `TestHandleApprove` with `--revoke`); the portal part is rejected: the portal has no test runner, the button sends the same body the API subtests cover, and post-merge item 1 checks it in a browser
 - codex r1 claim "the trigger admits only FK-cascade deletes" refuted => fixed (spec D2, plan step 3: the trigger also requires the parent trail or organization to be gone, which is the shape of an RI cascade; wording corrected; subtest `trigger/sql` adds the tenant cascade)
+- codex-diff r1: 8 findings
+- codex-diff r1 F1 [blocker] the rollback cleanup cannot see other tenants under forced RLS => fixed (pkg/db/rollback/0035_trail_approval_chain.down.sql: lifts FORCE for its transaction and restores it if it was set; the 0035 backfill uses the same `was_forced` pattern as 0033; tested as a non-superuser owner with two tenants)
+- codex-diff r1 F2 [blocker] old gate readers in a mixed-version rollout can count a withdrawn sign-off => fixed (docs/UPGRADING.md: drain the old version first, by scaling `fides-server` to 0 before merging, because the default rolling update overlaps pods; a code-level guard would need a deploy-manifest change, see Deviations)
+- codex-diff r1 F3 [blocker] TRUNCATE bypasses the row trigger => fixed (pkg/db/migrations/0035_trail_approval_chain.sql: `BEFORE TRUNCATE ... FOR EACH STATEMENT` guard on the same function; tested as superuser and as the owner)
+- codex-diff r1 F4 [blocker] live SoD collisions do not feed the current gate verdict => fixed (pkg/api/change_gate.go: a live collision marks the SoD type failed even when no attestation is recorded yet; a live pass never overrides a recorded failure; tested against a previously compliant trail)
+- codex-diff r1 F5 the trigger cannot tell a deleted parent from one hidden by RLS => fixed (pkg/db/migrations/0035_trail_approval_chain.sql: INSERT now requires the trail to belong to the approval's organization, so wherever an approval is visible its trail is too; tested with a nested non-cascade delete, under forced RLS)
+- codex-diff r1 F6 the gate reads effective approvals twice => fixed (pkg/api/change_gate.go, pkg/api/sod.go: one read feeds both the live SoD check and the approver lists)
+- codex-diff r1 F7 a NULL legacy created_at sorts after the chain => fixed (pkg/db/migrations/0035_trail_approval_chain.sql: backfills NULL to the epoch and sets NOT NULL before the trigger exists; tested through append, withdrawal and exporter order)
+- codex-diff r1 F8 the hash test computes its expected value with the production helper => fixed (pkg/ledger/approval_test.go: a fixed literal digest, cross-checked outside Go)

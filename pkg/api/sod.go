@@ -122,7 +122,11 @@ func evaluateSegregationOfDuties(committer string, approvers, deployers []string
 // change-gate verdict and `fides approve` so the evidence is refreshed on
 // every gate/approval action.
 func (s *Server) recordSegregationOfDutiesAttestation(ctx context.Context, orgID, trailID uuid.UUID) (sodAttestation, error) {
-	result, err := s.evaluateTrailSoD(ctx, orgID, trailID)
+	entries, err := s.effectiveApprovals(ctx, orgID, trailID)
+	if err != nil {
+		return sodAttestation{}, err
+	}
+	result, err := s.evaluateTrailSoD(ctx, trailID, entries)
 	if err != nil {
 		return sodAttestation{}, err
 	}
@@ -131,18 +135,13 @@ func (s *Server) recordSegregationOfDutiesAttestation(ctx context.Context, orgID
 
 // evaluateTrailSoD evaluates segregation of duties from the trail's committer
 // tag and its effective approvals, without recording anything.
-func (s *Server) evaluateTrailSoD(ctx context.Context, orgID, trailID uuid.UUID) (sodAttestation, error) {
+func (s *Server) evaluateTrailSoD(ctx context.Context, trailID uuid.UUID, entries []approvalEntry) (sodAttestation, error) {
 	var tagsBytes []byte
 	if err := s.q(ctx).QueryRowContext(ctx,
 		`SELECT COALESCE(tags, '{}'::jsonb) FROM trails WHERE id = $1`, trailID).Scan(&tagsBytes); err != nil {
 		return sodAttestation{}, err
 	}
 	committer := identityFromTags(unmarshalJSONB(tagsBytes))
-
-	entries, err := s.effectiveApprovals(ctx, orgID, trailID)
-	if err != nil {
-		return sodAttestation{}, err
-	}
 	var approvers, deployers []string
 	for _, e := range entries {
 		if e.role == "deployer" {

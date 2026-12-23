@@ -52,8 +52,12 @@ func TestSignedAuditPackIntegration(t *testing.T) {
 	mustExec(t, f.pool, `INSERT INTO artifacts (sha256,org_id,trail_id,name,type) VALUES
 		($1,$2,$3,'audited-file','file'), ($4,$5,$3,'foreign-file','file'), ($6,$2,NULL,'referenced-file','file')`,
 		artifact, org, trail, f.other["sha"], f.other["org"], referenced)
+	// The foreign row is pre-#571 data: the append-only trigger now refuses an
+	// approval whose trail is in another organization, but older rows can be.
+	mustExec(t, f.pool, `ALTER TABLE trail_approvals DISABLE TRIGGER trail_approvals_append_only`)
 	mustExec(t, f.pool, `INSERT INTO trail_approvals (org_id,trail_id,approved_by,approver_kind) VALUES
 		($1,$2,'audit@example.invalid','session'), ($3,$2,'foreign@example.invalid','session')`, org, trail, f.other["org"])
+	mustExec(t, f.pool, `ALTER TABLE trail_approvals ENABLE TRIGGER trail_approvals_append_only`)
 	policyID := uuid.New()
 	mustExec(t, f.pool, `INSERT INTO attestation_types (id,org_id,name,schema,jq_rules)
 		VALUES ($1,$2,'audit-policy','{"type":"object"}',ARRAY['.ok == true'])`, policyID, org)

@@ -38,14 +38,26 @@ func (s *Server) computeChangeGate(ctx context.Context, orgID, trailID uuid.UUID
 	}
 	rows.Close()
 
-	// A recorded SoD verdict stays in history after a role is withdrawn, so
-	// re-evaluate it live: an incomplete one is missing evidence again (#571).
-	if _, ok := typeCompliant[SegregationOfDutiesAttestationType]; ok {
-		live, err := s.evaluateTrailSoD(ctx, orgID, trailID)
-		if err != nil {
-			return nil, err
-		}
-		if live.incomplete {
+	// One read of the effective approvals serves both the live SoD check and
+	// the approver lists below, so the response cannot disagree with itself.
+	entries, err := s.effectiveApprovals(ctx, orgID, trailID)
+	if err != nil {
+		return nil, err
+	}
+
+	// A recorded SoD verdict stays in history after a role changes, so
+	// re-evaluate it live (#571): a collision fails the control even before its
+	// attestation is recorded, and an incomplete one is missing evidence again.
+	// A live pass never overrides a recorded failure.
+	live, err := s.evaluateTrailSoD(ctx, trailID, entries)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := typeCompliant[SegregationOfDutiesAttestationType]; ok || live.collision {
+		switch {
+		case live.collision:
+			typeCompliant[SegregationOfDutiesAttestationType] = false
+		case live.incomplete:
 			delete(typeCompliant, SegregationOfDutiesAttestationType)
 		}
 	}
@@ -117,10 +129,6 @@ func (s *Server) computeChangeGate(ctx context.Context, orgID, trailID uuid.UUID
 	deployerList := []string{}
 	stale := []string{}
 	humanApprovers := 0
-	entries, err := s.effectiveApprovals(ctx, orgID, trailID)
-	if err != nil {
-		return nil, err
-	}
 	current := []string{}
 	if humanApprovalRequired() {
 		if current, err = s.trailArtifactDigests(ctx, orgID, trailID); err != nil {

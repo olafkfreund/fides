@@ -22,17 +22,19 @@ func approvalChain(n int) []Approval {
 func TestApprovalHashKnownAnswer(t *testing.T) {
 	a := Approval{TrailID: "t", ApprovedBy: "alice", ApproverKind: "session", Role: "approver", Action: "approve",
 		ArtifactDigests: []string{"bb", "aa"}, CreatedAt: time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)}
-	want := hashFields("fides:approval:v1", "t", "alice", "session", "approver", "approve", "", "", "aa,bb",
-		"2026-12-23T10:00:00.000000Z", "")
+	// Fixed vector: exported packs must keep verifying across releases, so this
+	// must not be computed with the production helper. Independently:
+	// sha256 of "<len>:<field>" for each field of the v1 framing.
+	const want = "47b5c8b8037bc95c4e5c1f9c4366de9e44b14ced40b8fd494e216259da6e7705"
 	if got := ApprovalHash(a); got != want {
 		t.Fatalf("hash = %s, want %s", got, want)
+	}
+	if a.ArtifactDigests[0] != "bb" {
+		t.Fatal("hash mutated the caller's slice")
 	}
 	a.ArtifactDigests = []string{"aa", "bb"}
 	if ApprovalHash(a) != want {
 		t.Fatal("digest order changed the hash")
-	}
-	if a.ArtifactDigests[0] != "aa" {
-		t.Fatal("hash mutated the caller's slice")
 	}
 }
 

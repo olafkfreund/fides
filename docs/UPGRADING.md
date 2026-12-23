@@ -16,9 +16,14 @@ that can bite an existing deployment get written down.
   tenant still cascades. Per-request portal Basic Auth approvals are stored as
   `approver_kind=basic`, and service-account keys approve as
   `service-account:<account id>` instead of the shared `service-account`.
-- **During the rolling deploy**, an approval served by a pod still on the old
-  version fails with a 500 until that pod is replaced (the migration drops the
-  constraint its upsert needs). Retry it.
+- **Drain the old version before this one starts.** Do not let old and new
+  pods overlap (the default rolling update does). The old change gate counts
+  every approval row, so once a new pod has recorded a re-approval or a
+  withdrawal, an old pod can report two human approvers, or count a withdrawn
+  sign-off, and approve the gate. Scale the server to zero first
+  (`kubectl -n fides scale deployment/fides-server --replicas=0`), then deploy.
+  The CI deploy's `kubectl apply` restores one replica on the new image, so
+  scale down before merging.
 - **Rollback is not a plain revert.** Run
   `pkg/db/rollback/0035_trail_approval_chain.down.sql` as the table owner first,
   then deploy the reverted code. It discards approval history, so export the
