@@ -22,6 +22,44 @@ until you set it.
 - **Turning it off freezes the state.** Open episodes and `osv` findings stay
   as they were; no `exposure.closed` is sent.
 
+## Approvals are append-only and can require a human
+
+- **Always on: approvals are an append-only, hash-chained log.** A repeated
+  approval is a new entry, and `GET /api/v1/trails/{id}/approvals` now lists every
+  entry with its `action` and the trail's `artifact_digests` at that moment. The
+  database refuses `UPDATE` and `DELETE` on `trail_approvals`; deleting a trail or
+  tenant still cascades. Per-request portal Basic Auth approvals are stored as
+  `approver_kind=basic`, and service-account keys approve as
+  `service-account:<account id>` instead of the shared `service-account`.
+- **Drain the old version before this one starts.** Do not let old and new
+  pods overlap (the default rolling update does). The old change gate counts
+  every approval row, so once a new pod has recorded a re-approval or a
+  withdrawal, an old pod can report two human approvers, or count a withdrawn
+  sign-off, and approve the gate. `kubernetes/fides-deploy.yaml` now sets
+  `strategy: Recreate` on `fides-server`, so the CI deploy stops the old pod
+  before starting the new one (a short outage on every deploy). Other
+  installs (the Helm chart, your own manifests) must do the same: use
+  `Recreate`, or scale to zero first
+  (`kubectl -n fides scale deployment/fides-server --replicas=0`).
+- **Rollback is not a plain revert.** Run
+  `pkg/db/rollback/0039_trail_approval_chain.down.sql` as the table owner first,
+  then deploy the reverted code. It discards approval history, so export the
+  trails' audit packs before.
+- **New: withdrawal.** `"action": "revoke"`, `fides approve --revoke`, or
+  **Withdraw** on the portal's Flows page. A withdrawn approver or deployer
+  re-opens the segregation-of-duties control.
+- **`FIDES_REQUIRE_HUMAN_APPROVAL=true`** (default off) counts only an approver
+  sign-off from a logged-in Fides session that covers every artifact on the
+  trail. CLI and API-key approvals, delegated (`on_behalf_of`) approvals
+  (including ones recorded before the flip), Basic Auth, deployers and approvals
+  from before this release never count. Re-approve in-flight trails after
+  turning it on.
+- **SARC:** users sign in to Fides and press **Approve** on the trail in Flows.
+  Turn the switch on only after that works. A later release makes it the
+  default.
+- **`fides verify-pack` checks the approval chain**, and lists pre-upgrade
+  approvals as not hash-verified (the pack still verifies).
+
 ## VEX statements: subcomponent, and a new rule behind a switch
 
 - **Purl products moved.** A migration moves component purls from `product`

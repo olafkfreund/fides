@@ -142,6 +142,9 @@ func runVerifyPack(out io.Writer, args []string) int {
 		}
 	default:
 		fmt.Fprintf(out, "Verified audit pack for trail %s (head %s)\n", result.Manifest.TrailID, result.Manifest.ChainHead)
+		if result.LegacyApprovals > 0 {
+			fmt.Fprintf(out, "  %d approvals predate the approval chain and are not hash-verified\n", result.LegacyApprovals)
+		}
 	}
 	return verdict
 }
