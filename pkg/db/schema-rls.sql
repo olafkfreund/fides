@@ -72,6 +72,7 @@ DECLARE
     -- decides whether a table belongs here; see the DISABLE block at the end of
     -- this file for the three where it does not hold.
     'artifact_vulnerabilities',
+    'vulnerability_findings',
     'control_exceptions',
     'sbom_components',
     'service_owners',
@@ -92,6 +93,8 @@ DECLARE
   -- enforced in-query: every management handler filters by org_id.
 BEGIN
   FOREACH t IN ARRAY tenant_tables LOOP
+    -- The chart's pre-upgrade seed job runs this before the server has migrated.
+    IF to_regclass(t) IS NULL THEN CONTINUE; END IF;
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I', t);
