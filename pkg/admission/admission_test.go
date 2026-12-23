@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -198,18 +199,20 @@ func TestReviewWouldDenySurvivesCheckError(t *testing.T) {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	metric := func(check string) string {
+	metric := func(check string) int {
 		rec := httptest.NewRecorder()
 		telemetry.Instance.PrometheusExporter(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		prefix := `fides_admission_would_deny_total{check="` + check + `"} `
 		for _, l := range strings.Split(rec.Body.String(), "\n") {
-			if strings.HasPrefix(l, `fides_admission_would_deny_total{check="`+check+`"} `) {
-				return l
+			if n, ok := strings.CutPrefix(l, prefix); ok {
+				v, _ := strconv.Atoi(n)
+				return v
 			}
 		}
-		return "absent"
+		return 0
 	}
 	checks := []string{"shadow", "noncompliant", "unpinned", "no_evidence"}
-	before := map[string]string{}
+	before := map[string]int{}
 	for _, c := range checks {
 		before[c] = metric(c)
 	}
@@ -221,16 +224,20 @@ func TestReviewWouldDenySurvivesCheckError(t *testing.T) {
 	if resp.Allowed || resp.Status == nil || !strings.Contains(resp.Status.Message, "compliance check failed") {
 		t.Fatalf("expected a check-error denial, got %+v", resp)
 	}
+	if w := strings.Join(resp.Warnings, "\n"); !strings.Contains(w, `image "nginx:latest" is not digest-pinned`) || !strings.Contains(w, wouldDenySuffix) {
+		t.Errorf("the earlier image's warning was dropped: %v", resp.Warnings)
+	}
 	const want = `admission: would-deny check=unpinned namespace="team-a" image="nginx:latest"`
 	if strings.Count(buf.String(), "admission: would-deny") != 1 || !strings.Contains(buf.String(), want) {
 		t.Errorf("want exactly %s, got: %s", want, buf.String())
 	}
 	for _, c := range checks {
-		after := metric(c)
-		changed := after != before[c]
-		// No other test in this package logs a would-deny through Review, so unpinned starts absent.
-		if changed != (c == "unpinned") || (c == "unpinned" && after != `fides_admission_would_deny_total{check="unpinned"} 1`) {
-			t.Errorf("%s counter: before %q, after %q", c, before[c], after)
+		want := 0
+		if c == "unpinned" {
+			want = 1
+		}
+		if d := metric(c) - before[c]; d != want {
+			t.Errorf("%s counter rose by %d, want %d", c, d, want)
 		}
 	}
 }

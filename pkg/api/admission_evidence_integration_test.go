@@ -65,6 +65,7 @@ func TestIntegrationAdmissionPositiveEvidence(t *testing.T) {
 	pass := artifact(trail(true))
 	fail := artifact(trail(true, false))
 	malformed := pass + "x"
+	malformedFail := fail + "x" // the prefix names a non-compliant image: the old check must still run
 	shadow := "images.example.invalid/x@sha256:" + randSHA256()
 	const unpinned = "nginx:latest"
 
@@ -164,9 +165,12 @@ func TestIntegrationAdmissionPositiveEvidence(t *testing.T) {
 		{name: "malformed", images: []string{malformed}, allowed: true, text: wouldDenySuffix,
 			deltas: map[string]int{"unpinned": 1}, lines: []string{line("unpinned", malformed)}},
 		{name: "pass", images: []string{pass}, allowed: true},
+		{name: "malformed-fail", images: []string{malformedFail}, text: "fails Fides compliance",
+			deltas: map[string]int{"unpinned": 1}, lines: []string{line("unpinned", malformedFail)}},
 	})
 	run("enforce", "off", []expect{
 		{name: "malformed", images: []string{malformed}, allowed: true, noWould: true},
+		{name: "malformed-fail", images: []string{malformedFail}, text: "fails Fides compliance", noWould: true},
 		{name: "empty", images: []string{empty}, allowed: true, noWould: true},
 	})
 	run("audit", "", []expect{

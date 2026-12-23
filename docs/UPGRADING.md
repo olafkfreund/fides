@@ -31,9 +31,11 @@ Audit mode never denies, whatever `FIDES_ADMISSION_STRICT` says.
 To switch on:
 
 1. Upgrade and leave `FIDES_ADMISSION_STRICT` unset.
-2. Watch the would-deny log lines and the
-   `fides_admission_would_deny_total` counter per namespace (see
-   [Kubernetes admission webhook](features.md#28-kubernetes-admission-webhook)).
+2. Count would-denies per namespace from the server log lines
+   (`admission: would-deny check=… namespace="…"`), with the query in
+   [Kubernetes admission webhook](features.md#28-kubernetes-admission-webhook).
+   The `fides_admission_would_deny_total` counter is labelled by check only,
+   so it shows the overall trend but cannot be filtered by namespace.
    Pin the images that show up by digest, and record evidence for them.
 3. When the gated namespaces show no would-denies, set
    `FIDES_ADMISSION_STRICT=enforce` and roll the server out.

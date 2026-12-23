@@ -215,7 +215,7 @@ func (rv *Reviewer) Evaluate(ctx context.Context, orgID uuid.UUID, images []stri
 		st, err := rv.Checker.CheckImage(ctx, orgID, digest)
 		if err != nil {
 			if rv.Mode == ModeEnforce {
-				return Decision{Allowed: false, Message: fmt.Sprintf("Fides compliance check failed for %q", img), WouldDeny: would}
+				return Decision{Allowed: false, Message: fmt.Sprintf("Fides compliance check failed for %q", img), Warnings: warnings, WouldDeny: would}
 			}
 			warnings = append(warnings, fmt.Sprintf("Fides check errored for %q: %v", img, err))
 			continue

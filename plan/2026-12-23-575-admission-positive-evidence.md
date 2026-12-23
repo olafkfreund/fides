@@ -441,6 +441,11 @@ None yet.
 - O3: `go test ./pkg/admission/ ./pkg/api/ -count=1` → ok (strict unset, off and audit+enforce cases admit; existing admission tests unchanged and green)
 - O4: `go test -p 1 ./pkg/api/ -run '^(TestAdmissionStrictUnpinnedImage|TestIntegrationAdmissionPositiveEvidence)$' -count=1 -v -timeout 30m` → PASS (audit four-images: one full log record and +1 per check; enforced denials +0); `go test ./pkg/admission/ -run TestReviewWouldDenySurvivesCheckError -count=1` → ok
 - O5: `bash scripts/check-docs-web-parity.sh` → rc 0
+- 3: `go test ./pkg/admission/ -count=2` → ok (codex-diff r1 F1 warning assertion, F3 numeric delta survives a second iteration)
+- 1: `go test -p 1 ./pkg/api/ -run '^(TestAdmissionStrictUnpinnedImage|TestIntegrationAdmissionPositiveEvidence|TestWarnAdmissionConfigStrict)$' -count=1 -v -timeout 30m` (postgres:15-alpine on `127.0.0.1::5432`, port from `docker port`) → PASS, 21 PASS lines, 0 FAIL, incl. enforce//malformed-fail and enforce/off/malformed-fail
+- 1: mutation (malformed references skip the lookup), same integration test → FAIL on enforce//malformed-fail and enforce/off/malformed-fail; mutation reverted
+- 3: `go test ./pkg/admission/ ./pkg/api/ ./pkg/telemetry/ -count=1` (with FIDES_TEST_DB_DSN) → ok, ok, ok
+- 4: `bash scripts/check-docs-web-parity.sh` → rc 0; `markdownlint-cli2 docs/UPGRADING.md` → 0 errors
 
 ## Review triage
 
@@ -450,3 +455,8 @@ None yet.
 - codex r1 F3 the handler red test omitted `FIDES_ADMISSION_ORG_ID`, so `server.go:836` would answer first => fixed (plan: step 1 sets a valid UUID per case, as `admission_test.go:67` does)
 - codex r1 F4 O4 checked only `no_evidence` and the namespace, not all four labels or the image, and the enforce early return at `admission.go:147` would drop earlier would-denies => fixed (plan: audit four-image subtest asserts each full log record and a delta of 1 per check, enforced denials assert 0; D3 keeps would-denies on the early return and final denial; step 3 `TestReviewWouldDenySurvivesCheckError`)
 - codex r1 F5 O6 accepted empty query output as proof => fixed (plan: post-merge checks the webhook, the selector and the log read, then a `--dry-run=server` probe must appear under its namespace; otherwise O6 stays open; docs query checks the selector and uses `pipefail`)
+- codex-diff r1: 4 findings
+- codex-diff r1 F1 the enforce early return on a lookup error dropped the warnings of earlier images => fixed (pkg/admission/admission.go, pkg/admission/admission_test.go)
+- codex-diff r1 F2 malformed-reference tests used a passing digest, so a skipped lookup would look the same => fixed (pkg/api/admission_evidence_integration_test.go: malformed-fail cases under strict audit and off; a skip-lookup mutation fails them)
+- codex-diff r1 F3 the check-error test asserted an absolute counter value, failing with -count=2 => fixed (pkg/admission/admission_test.go)
+- codex-diff r1 F4 UPGRADING said to watch the counter per namespace, but it has only a check label => fixed (docs/UPGRADING.md)
