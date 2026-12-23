@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 586
 intent: intent/2026-12-23-586-environment-tier.md
 ---
