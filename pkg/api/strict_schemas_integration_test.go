@@ -88,7 +88,7 @@ func TestIntegrationAttestationSettingsRLS(t *testing.T) {
 			exec("DROP ROLE fides_app")
 		})
 	}
-	migration, err := os.ReadFile("../../pkg/db/migrations/0035_tenant_attestation_settings.sql")
+	migration, err := os.ReadFile("../../pkg/db/migrations/0036_tenant_attestation_settings.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

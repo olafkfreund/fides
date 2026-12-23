@@ -522,6 +522,8 @@ Decisions (spec D1–D5):
   - The read already fails closed: only `sql.ErrNoRows` means off, and any
     other error is a 500 that records nothing.
 
+- Merge: migration renumbered 0035 -> 0036 at merge time because another branch merged 0035 first; file renamed and references updated, no SQL change.
+
 ## Evidence
 
 - 1: pkg/db/migrations/0035_tenant_attestation_settings.sql
