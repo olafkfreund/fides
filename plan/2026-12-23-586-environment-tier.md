@@ -409,6 +409,8 @@ This adds an explicit tier. Decisions (spec D1-D10):
   `usePagedList` does not expose `setItems`, and changing the hook would
   go outside `files:`.
 
+- Merge: migration renumbered 0035 -> 0037 at merge time because another branch merged 0035 first; file renamed and references updated, no SQL change.
+
 ## Evidence
 
 - 1 red: `go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationEnvironmentTier$' -v` → FAIL: all 8 subtests; tier key missing (`tier = <nil> (present as string: false)`), case 8 `column "tier" of relation "environments" does not exist (42703)`

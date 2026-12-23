@@ -41,7 +41,7 @@ func TestEnvironmentTierMigrationIntegration(t *testing.T) {
 	INSERT INTO environments (name, type) VALUES ('prod-eks', 'k8s')`); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := migrationsFS.ReadFile("migrations/0035_environment_tier.sql")
+	migration, err := migrationsFS.ReadFile("migrations/0037_environment_tier.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
