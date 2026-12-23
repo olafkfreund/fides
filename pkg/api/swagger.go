@@ -1137,6 +1137,71 @@ const SwaggerJSON = `{
         }
       }
     },
+    "/attestation-types/schemaless": {
+      "get": {
+        "tags": [
+          "Attestation Types"
+        ],
+        "summary": "Report schema-less attestation types in use",
+        "description": "Read-only, any role. Lists each attestation type in use that has neither a JSON Schema nor jq rules, excluding server-written types and code.authorship. trails holds up to 50 trails on which the type is met today (every attestation of it compliant); controls holds non-archived controls that require it. These are candidates for the strict_attestation_schemas setting, not a predicted verdict: a waived control, or one already failing or missing another type, does not change.",
+        "responses": {
+          "200": {
+            "description": "The tenant's setting and the schema-less types",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "strict_attestation_schemas": {
+                      "type": "boolean"
+                    },
+                    "types": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type_name": {
+                            "type": "string"
+                          },
+                          "registered": {
+                            "type": "boolean"
+                          },
+                          "attestations": {
+                            "type": "integer"
+                          },
+                          "compliant_attestations": {
+                            "type": "integer"
+                          },
+                          "trail_count": {
+                            "type": "integer"
+                          },
+                          "trails": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid"
+                            }
+                          },
+                          "controls": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
     "/attestations/{id}": {
       "get": {
         "tags": [
@@ -3545,6 +3610,86 @@ const SwaggerJSON = `{
           },
           "403": {
             "description": "Insufficient role"
+          }
+        }
+      }
+    },
+    "/tenant/attestation-settings": {
+      "get": {
+        "tags": [
+          "Tenant"
+        ],
+        "summary": "Get attestation settings",
+        "description": "Any role. strict_attestation_schemas is false when never set.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "strict_attestation_schemas": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Tenant"
+        ],
+        "summary": "Save attestation settings",
+        "description": "Admin only. With strict_attestation_schemas true, attestations reported afterwards whose type has neither a JSON Schema nor jq rules are stored non-compliant with validation error schema_missing. Stored verdicts are not changed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "strict_attestation_schemas"
+                  ],
+                  "properties": {
+                    "strict_attestation_schemas": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "strict_attestation_schemas": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "strict_attestation_schemas is missing or the body is invalid"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin role required"
           }
         }
       }
