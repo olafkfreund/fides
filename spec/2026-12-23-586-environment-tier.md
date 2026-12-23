@@ -1,5 +1,5 @@
 ---
-status: approved
+status: draft
 issue: 586
 intent: intent/2026-12-23-586-environment-tier.md
 ---
@@ -42,6 +42,12 @@ intent: intent/2026-12-23-586-environment-tier.md
   - Anything other than `""`, `production`, `staging` or `dev` is a 400
     `invalid tier: must be production, staging or dev`. Matching is exact:
     `Production` and `prod` are rejected.
+  - JSON `null` means the same as omitting the key, on both routes. That is
+    how PATCH already treats `null` for `name`, `type` and `description`
+    (all `*string`, `:112-116`), so `tier` follows the same rule. A
+    non-string value (`true`, `5`) fails the decoder and gets the existing
+    400 from `badRequest` (`:45-47`, `:117-119`); nothing is written.
+    (codex r1 F2)
 - **D8, the CLI.** `fides env create` gets `--tier`, and a new
   `fides env set-tier --env <id> --tier <tier>` calls the PATCH. There is no
   general `env update` command, and this issue does not add one. `--env`
@@ -62,13 +68,20 @@ intent: intent/2026-12-23-586-environment-tier.md
 ALTER TABLE environments ADD COLUMN IF NOT EXISTS tier TEXT;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint
-                 WHERE conname = 'environments_tier_check') THEN
+                 WHERE conname = 'environments_tier_check'
+                   AND conrelid = 'environments'::regclass) THEN
     ALTER TABLE environments ADD CONSTRAINT environments_tier_check
       CHECK (tier IN ('production', 'staging', 'dev'));
   END IF;
 END $$;
 ```
 
+- The guard matches on the table as well as the name. Integration
+  fixtures give each test its own schema in one database, with `public`
+  on the search path (`pkg/api/auth_routes_integration_test.go:75-99`), so
+  a name-only lookup could find `public.environments`' constraint and skip
+  adding one to the fixture's table. `'environments'::regclass` resolves
+  through the same search path as the `ALTER`. (codex r1 F1)
 - A NULL passes the CHECK, so existing rows need no backfill and the
   FORCE RLS backfill pattern does not apply.
 - Adding a nullable column without a default changes only the catalogue.
@@ -139,17 +152,33 @@ END $$;
 - **Number clash with a parallel branch.** The lead renumbers at merge;
   `IF NOT EXISTS` keeps a rerun harmless.
 
+- **Rolling back.** `Migrate` skips any file already recorded in
+  `schema_migrations` (`pkg/db/migrate.go:40-48`). Dropping the column by
+  hand would leave 0035 recorded, and a later redeploy would not add it
+  back. So a rollback reverts the code only and leaves the nullable column.
+  (codex r1 F5)
+
 ## Verification
 
-- O1: `TestIntegrationEnvironmentTier` inserts `tier = 'prod'` directly and
-  expects SQLSTATE `23514`; the migration test suite applies 0035 on a fresh
-  schema.
-- O2: the same test creates with a tier, PATCHes it, and clears it with
-  `""`; a Writer PATCH gets 403. The portal builds (`npm run build`), and a
-  manual check in the dev server shows the chip and the select.
-- O3: the test reads the tier back from GET, PATCH and the list endpoint;
-  MCP needs no change (pass-through).
-- O4: the test re-registers by name without `tier` and expects the stored
-  tier; a new environment without a tier reads `""`.
-- O5: `TestEveryRouteIsDocumented` and the other OpenAPI drift tests pass;
-  `scripts/check-docs-web-parity.sh` passes.
+- O1: `TestEnvironmentTierMigrationIntegration` (`pkg/db`) applies the 0035
+  SQL twice to a temp-schema `environments` table and expects SQLSTATE
+  `23514` for `'prod'`. A temp schema shadows any `public.environments`
+  that already has the constraint, which is the F1 case. The API test
+  also expects `23514` from its own fixture schema.
+- O2: `TestIntegrationEnvironmentTier` creates with a tier, PATCHes it to
+  each value including `dev`, clears it with `""`, and checks that `null`
+  keeps it and `true` is a 400 that changes nothing; a Writer PATCH gets
+  403. `TestEnvTierCommands` (`cmd/cli`, httptest server) checks the
+  method, path and body that `env create --tier` and `env set-tier` send.
+  The portal builds. A manual check against a local server changes and
+  clears a tier, reloading after each.
+- O3: the API test reads the tier back from GET, PATCH and the list
+  endpoint, asserting that `tier` is present as a JSON string. MCP and
+  `fides env list` print the list body unchanged.
+- O4: the migration test seeds a production-looking row before 0035 runs
+  and expects `tier IS NULL` afterwards. The API test re-registers by name
+  without `tier`, and with `""`, and expects the stored tier to stay.
+- O5: a unit test parses `SwaggerJSON` and asserts
+  `EnvironmentFields.properties.tier.enum` is `["", "production",
+  "staging", "dev"]` with a description. A `grep` checks the `--tier` and
+  `env set-tier` rows in both CLI references, and the parity script passes.
