@@ -461,19 +461,26 @@ work (see the TODO in `pkg/cosignverify`).
 Turn point-in-time scan evidence into a live "which running environments ship
 CVE-X?" query. CVE IDs are extracted from ingested trivy/snyk/sarif attestations
 into a queryable index, joined through SBOM components and runtime snapshots to
-the environments actually running each affected artifact. VEX statements
-(`not_affected`) suppress a CVE so teams focus on *exploitable* exposure.
+the environments actually running each affected artifact.
+
+VEX statements suppress a CVE so teams focus on *exploitable* exposure. A
+statement is org-wide or scoped to an artifact (`--product`), and can name one
+component (`--subcomponent`, a purl). By default any `not_affected` statement
+suppresses. With `FIDES_VEX_V2_ENABLED=true` the latest, most specific
+statement decides, `fixed` suppresses too and aliases apply; while it is off,
+the reports preview the difference in `vex_v2_preview`.
 
 ```bash
 # Which artifacts + running environments are affected by a CVE?
 fides impact --cve CVE-2021-44228
 
-# Mark a CVE not-exploitable. Scope with --product: empty = org-wide, an artifact
-# sha256, or a component purl (suppresses it for every artifact containing that
-# component).
+# Mark a CVE not-exploitable in one component, wherever it is used.
 fides vex --cve CVE-2021-44228 --status not_affected \
-  --product "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1" \
+  --subcomponent "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1" \
   --justification "vulnerable lookup disabled"
+
+# Import a vendor's OpenVEX document (admin).
+fides vex import --file vex.json
 
 # Index scans recorded before CVE extraction shipped (idempotent, admin):
 fides impact --backfill
@@ -504,7 +511,7 @@ fides control import --framework CRA
 fides report --framework CRA               # add --format oscal for a machine-readable report
 
 # CRA Art. 14 — the 24-hour exploited-vulnerability / incident reporting set:
-# exploitable vulnerabilities (VEX not_affected excluded) found in the window,
+# exploitable vulnerabilities (VEX-suppressed excluded) found in the window,
 # with their affected artifacts and the environments running them.
 fides report --cra-incidents --hours 24
 ```

@@ -45,6 +45,7 @@ func TestCVEImpactIndexWithVEX(t *testing.T) {
 			t.Fatalf("migration %s: %v", m, err)
 		}
 	}
+	applyVEXMigrations(t, pool)
 
 	org, flow, trail := uuid.New(), uuid.New(), uuid.New()
 	sha := "a1b2c3d4e5f6"
@@ -144,6 +145,7 @@ func TestImpactPurlVEXSuppression(t *testing.T) {
 			t.Fatalf("migration %s: %v", m, err)
 		}
 	}
+	applyVEXMigrations(t, pool)
 
 	org, flow, trail := uuid.New(), uuid.New(), uuid.New()
 	sha := "beadfeed1234"
@@ -167,10 +169,23 @@ func TestImpactPurlVEXSuppression(t *testing.T) {
 	}
 
 	// A purl-scoped not_affected VEX suppresses it (the artifact isn't named).
+	// Stored as before #587; the migration moves it to subcomponent.
 	mustExec(t, pool, `INSERT INTO vex_statements (id,org_id,cve_id,product,status,justification) VALUES ($1,$2,$3,$4,'not_affected','lookup disabled')`, uuid.New(), org, cve, purl)
-	got := impact(t, s, ctx, cve)
-	if got.AffectedCount != 0 || got.Suppressed != 1 {
-		t.Fatalf("post-purl-VEX impact = %+v, want affected=0 suppressed=1", got)
+	applyVEXMigrations(t, pool)
+	for _, v2 := range []string{"", "true"} {
+		t.Setenv("FIDES_VEX_V2_ENABLED", v2)
+		got := impact(t, s, ctx, cve)
+		if got.AffectedCount != 0 || got.Suppressed != 1 {
+			t.Fatalf("post-purl-VEX impact (v2=%q) = %+v, want affected=0 suppressed=1", v2, got)
+		}
+	}
+}
+
+// applyVEXMigrations adds what the VEX readers need on top of schema.sql.
+func applyVEXMigrations(t *testing.T, pool *sql.DB) {
+	t.Helper()
+	for _, glob := range []string{"*_vulnerability_findings.sql", "*_vex_subcomponent.sql"} {
+		mustExec(t, pool, readMigration(t, glob))
 	}
 }
 
@@ -212,6 +227,7 @@ func TestGrypeImpactIngestIntegration(t *testing.T) {
 			t.Fatalf("migration %s: %v", m, err)
 		}
 	}
+	applyVEXMigrations(t, pool)
 
 	org, flow, trail := uuid.New(), uuid.New(), uuid.New()
 	sha := strings.Repeat("ab", 32)

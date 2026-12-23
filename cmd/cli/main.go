@@ -199,7 +199,7 @@ func printUsage() {
 	fmt.Println("  audit            Download a trail's audit package ZIP (--trail <id> [--signed] [--output])")
 	fmt.Println("  search           Search artifacts/attestations/components (search artifacts|attestations|components ...)")
 	fmt.Println("  impact           Show artifacts + running environments affected by a CVE (--cve <CVE-ID>)")
-	fmt.Println("  vex              Record a VEX statement to suppress/annotate a CVE (--cve --status [--product --justification])")
+	fmt.Println("  vex              Record a VEX statement (--cve --status [--product --subcomponent --justification]) or import OpenVEX (import --file)")
 	fmt.Println("  env diff         Diff two environment snapshots (--env <id> [--from --to] [--reevaluate-change CHGxxxx])")
 	fmt.Println("  env verify       Runtime MCP compliance check (--env --server --tool --rule ...)")
 	fmt.Println("  env archive      Retire an environment from control coverage (--env <id>); unarchive restores it")
