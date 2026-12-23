@@ -42,6 +42,11 @@ attestation's validation errors. The submitted payload is recorded separately.
 Use local references within the schema document and Go-compatible regular
 expressions in `pattern` and `patternProperties`.
 
+A type with neither a schema nor jq rules counts as compliant, unless an
+administrator turns on the tenant setting `strict_attestation_schemas`.
+Read `fides attestation-type schemaless` first; `docs/UPGRADING.md`
+describes the switch.
+
 `fides attest sbom` auto-detects CycloneDX vs SPDX JSON and additionally
 persists a row per component (name, version, purl, licenses), linked to the
 artifact — so you can search across every SBOM ever attested:
@@ -232,6 +237,13 @@ rolls back the corresponding ingest write. Events from artifact reports,
 environment and flag changes, fetched attestations, segregation of duties,
 and ServiceNow handlers retain their existing enqueue behavior.
 
+Every attestation, whichever handler records it, every recorded approval and
+every trail created with a commit also commits a `trail.changed` event with its
+write (payload: the trail id and `cause`, `attestation`, `approval` or
+`trail`; no identity). It drives the `fides/gate`
+commit status and reaches catch-all webhooks and the SIEM forwarders like any
+other event.
+
 The dispatcher records and retries each configured sink independently until
 it succeeds or reaches its attempt limit. When an event is first scheduled,
 the registered sink names are fixed for that event. A dispatcher with no
@@ -390,6 +402,14 @@ fides approve --trail <trail-id> --role deployer --reason "prod deploy"
 - **Git providers**: commit-status checks and signed inbound push webhooks for
   **GitHub, GitLab, Bitbucket, and Azure DevOps**
   (`fides git-provider config --provider <github|gitlab|bitbucket|azure-devops> ...`).
+  Two statuses are posted on a trail's commit: `fides/compliance` (the result
+  of the latest attestation event, kept for existing branch protection rules)
+  and `fides/gate`, the change-gate verdict of the commit. `fides/gate` passes
+  only when the newest trail of every flow that recorded the same repository
+  and commit passes the change gate (controls, evidence, waivers, a human
+  approval). Require `fides/gate` in branch protection;
+  `FIDES_GITSTATUS_GATE=false` turns it off. Connect a repository to one
+  Fides tenant only: each tenant posts its own verdict and the last post wins.
 - **Git attestation downloads** use the configured GitHub or GitLab API origin
   for authenticated requests, including redirects. The scheme, hostname, and
   effective port must match, and the configured API may be private. Signed
@@ -690,6 +710,83 @@ OpenFeature.addHooks(fidesHook);
 verdict) in the auditor ZIP. List recent changes with `fides flag list` /
 `GET /api/v1/flags/history`, or browse them in the **Feature Flags** tab of the
 Go-served `/admin` console (flag, environment, state change, actor, compliance).
+
+## 28. Kubernetes admission webhook
+
+A `ValidatingAdmissionWebhook` at `/api/v1/admission/validate/<token>` checks
+every container image of a new Pod in the namespaces you opt in
+(`fides-admission=enforce` label). Each image can fail one of four checks:
+
+| Check | Fails when |
+| ----- | ---------- |
+| `shadow` | the digest is not registered in Fides |
+| `noncompliant` | the image's trail has a failing attestation |
+| `no_evidence` | the image is registered but its trail has no attestations, or it has no trail |
+| `unpinned` | the reference is not `<name>@sha256:<64 hex>` |
+
+Server settings:
+
+- `FIDES_ADMISSION_ORG_ID`: the tenant the webhook checks against.
+- `FIDES_ADMISSION_TOKEN`: the path token (at least 32 characters).
+- `FIDES_ADMISSION_MODE`: `audit` (default) never denies; `enforce` denies.
+- `FIDES_ADMISSION_STRICT`: what `no_evidence` and `unpinned` do.
+
+| `FIDES_ADMISSION_MODE` | `FIDES_ADMISSION_STRICT` | shadow, noncompliant | no_evidence, unpinned |
+| ---------------------- | ------------------------ | -------------------- | --------------------- |
+| enforce | enforce | deny | deny |
+| enforce | audit (default, also unset or unknown) | deny | would-deny |
+| audit | audit or enforce | would-deny | would-deny |
+| any | off | as before | not checked |
+
+Token rotation, cutover and the reference manifest: [Upgrading](UPGRADING.md#admission-webhook) and `kubernetes/admission-webhook.example.yaml`.
+
+### Counting would-be denials
+
+A would-deny is a check that failed without denying the Pod. Each one
+returns a warning to the client, writes one log line
+
+```text
+admission: would-deny check=no_evidence namespace="team-a" image="registry.example/app@sha256:…"
+```
+
+and increments `fides_admission_would_deny_total{check="<check>"}` on
+`/metrics`. The counter has no namespace label; count per namespace from
+the logs. With `kubectl` (the selector is `app=fides-server` for
+`kubernetes/fides-deploy.yaml`, `app.kubernetes.io/name=<chart name>` for
+the Helm chart):
+
+```bash
+set -o pipefail
+kubectl -n fides get pods -l app=fides-server -o name | grep -q . \
+  || { echo "selector matches no Fides server" >&2; exit 1; }
+kubectl -n fides logs -l app=fides-server --since=24h --tail=-1 --max-log-requests=20 \
+  | grep -o 'admission: would-deny check=[a-z_]* namespace="[^"]*"' \
+  | sort | uniq -c | sort -rn
+```
+
+With CloudWatch Logs Insights on the server's log group:
+
+```text
+fields @message
+| filter @message like /admission: would-deny/
+| parse @message 'check=* namespace="*"' as check, namespace
+| stats count(*) by namespace, check
+```
+
+No output means "no would-denies" only when the selector check passed,
+`kubectl logs` succeeded (under `pipefail` a `grep` with no match exits 1,
+so check for a `kubectl` error) and `FIDES_ADMISSION_STRICT` was `audit`.
+To prove the pipeline end to end, send a probe that creates nothing:
+`kubectl -n <gated namespace> run fides-probe --image=busybox:latest --restart=Never --dry-run=server`,
+then look for its `check=unpinned` line.
+
+### Rollout
+
+1. Run with `FIDES_ADMISSION_STRICT` unset (`audit`).
+2. Count would-denies per namespace; pin images by digest and record
+   evidence for the ones that show up.
+3. Set `FIDES_ADMISSION_STRICT=enforce` once the gated namespaces show
+   none. To roll back, set it to `audit` or `off`.
 
 ## Fides' own supply chain
 

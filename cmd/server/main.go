@@ -23,6 +23,7 @@ import (
 	"fides/pkg/storage"
 	"fides/pkg/vault"
 	"fides/pkg/version"
+	"fides/pkg/vulnfeed"
 	"fides/pkg/webhooks"
 
 	_ "github.com/lib/pq"
@@ -179,6 +180,7 @@ func main() {
 
 	api.WarnLedgerConfig()
 	api.WarnAdmissionConfig()
+	vulnfeed.WarnVulnFeedConfig()
 
 	// Graceful shutdown on SIGINT/SIGTERM.
 	go func() {
@@ -217,9 +219,14 @@ func main() {
 	// with none registered it idles, leaving events durably queued. Stops with ctx.
 	if os.Getenv("FIDES_EVENTS_ENABLED") == "true" {
 		secrets := vault.NewProvider(ctx)
+		gs := gitstatus.NewSink(gitstatus.NewDBLoader(db, secrets), os.Getenv("FIDES_PUBLIC_URL"))
+		// fides/gate is additive and on by default; the switch is a kill switch (#574).
+		if os.Getenv("FIDES_GITSTATUS_GATE") != "false" {
+			gs.Gate = server.PublishGate
+		}
 		sinks := []events.Sink{
 			webhooks.NewSink(webhooks.NewDBLoader(db, secrets)),
-			gitstatus.NewSink(gitstatus.NewDBLoader(db, secrets), os.Getenv("FIDES_PUBLIC_URL")),
+			gs,
 			servicenow.NewITOMSink(servicenow.NewDBLoader(db, secrets)),
 			servicenow.NewCMDBSink(servicenow.NewDBLoader(db, secrets)),
 			func() events.Sink {
@@ -253,6 +260,14 @@ func main() {
 		// to confirm what is actually live, and a hand-written list drifts. It
 		// had already lost the Slack sink before it lost the GRC one.
 		log.Printf("Event dispatcher enabled (%d sinks: %s)", len(names), strings.Join(names, ", "))
+	}
+
+	// Public vulnerability feeds (KEV, EPSS, and the OSV dumps named in
+	// FIDES_VULN_FEED_ECOSYSTEMS): off unless FIDES_VULN_FEEDS is download or
+	// import; independent of FIDES_EVENTS_ENABLED. Stops with ctx.
+	if open, every, ok := vulnfeed.FromEnv(); ok {
+		importers := append([]vulnfeed.Importer{vulnfeed.KEV, vulnfeed.EPSS}, vulnfeed.OSVImporters()...)
+		go vulnfeed.Run(ctx, db, open, every, importers...)
 	}
 
 	<-ctx.Done()

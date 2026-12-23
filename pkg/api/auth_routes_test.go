@@ -56,6 +56,7 @@ var mutationRoutes = []mutationRoute{
 	{"POST /api/v1/verify-branch-protection", "", `{"trail_id":"$trail","repo":"fixture/project","provider":"github"}`, writerOnly, 200, "attestations", true},
 	{"POST /api/v1/controls/import-framework", "", `{"framework":"SOC2"}`, adminOnly, 201, "controls", false},
 	{"POST /api/v1/tenant/slack", "", `{"webhook_secret_path":"FIXTURE_SLACK","enabled":false}`, adminOnly, 200, "tenant_slack_settings", false},
+	{"POST /api/v1/tenant/attestation-settings", "", `{"strict_attestation_schemas":true}`, adminOnly, 200, "tenant_attestation_settings", false},
 	{"POST /api/v1/logical-environments", "", `{"name":"created-logical"}`, adminOnly, 201, "logical_environments", false},
 	{"POST /api/v1/logical-environments/{id}/members", "logical", `{"environment_id":"$env"}`, adminOnly, 201, "logical_environment_members", true},
 	{"DELETE /api/v1/logical-environments/{id}/members/{envId}", "removeMember", "", adminOnly, 200, "logical_environment_members", true},

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,9 @@ type MetricsCollector struct {
 	totalErrors   int64
 	startTime     time.Time
 	db            *sql.DB
+	// admissionWouldDeny counts admission checks that failed but did not deny,
+	// keyed by check name only (a namespace label would be unbounded).
+	admissionWouldDeny map[string]int64
 }
 
 var Instance = &MetricsCollector{
@@ -31,6 +35,16 @@ var Instance = &MetricsCollector{
 
 func (c *MetricsCollector) SetDB(db *sql.DB) {
 	c.db = db
+}
+
+// AdmissionWouldDeny counts one admission check that failed without denying.
+func (c *MetricsCollector) AdmissionWouldDeny(check string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.admissionWouldDeny == nil {
+		c.admissionWouldDeny = make(map[string]int64)
+	}
+	c.admissionWouldDeny[check]++
 }
 
 type statusRecorder struct {
@@ -91,6 +105,17 @@ func (c *MetricsCollector) PrometheusExporter(w http.ResponseWriter, r *http.Req
 
 	for key, count := range c.requestCounts {
 		fmt.Fprintf(w, "fides_http_requests_by_route_total{%s} %d\n", keyToLabels(key), count)
+	}
+
+	fmt.Fprintf(w, "\n# HELP fides_admission_would_deny_total Admission checks that failed but did not deny (audit mode or FIDES_ADMISSION_STRICT).\n")
+	fmt.Fprintf(w, "# TYPE fides_admission_would_deny_total counter\n")
+	checks := make([]string, 0, len(c.admissionWouldDeny))
+	for check := range c.admissionWouldDeny {
+		checks = append(checks, check)
+	}
+	sort.Strings(checks)
+	for _, check := range checks {
+		fmt.Fprintf(w, "fides_admission_would_deny_total{check=%q} %d\n", check, c.admissionWouldDeny[check])
 	}
 
 	fmt.Fprintf(w, "\n# HELP fides_uptime_seconds Uptime of the Fides server in seconds.\n")

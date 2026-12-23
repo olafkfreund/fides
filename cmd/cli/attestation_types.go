@@ -25,7 +25,7 @@ func handleAttestationType(config CLIConfig, args []string) {
 }
 
 func attestationTypeCommand(config CLIConfig, args []string) (string, error) {
-	const usage = "usage: fides attestation-type <create|list|get|update|delete> [flags]"
+	const usage = "usage: fides attestation-type <create|list|get|update|delete|schemaless> [flags]"
 	if len(args) == 0 {
 		return "", errors.New(usage)
 	}
@@ -34,7 +34,7 @@ func attestationTypeCommand(config CLIConfig, args []string) (string, error) {
 	var id, name, description, schemaFile, jqRules string
 	var clearSchema bool
 	switch subcommand {
-	case "list":
+	case "list", "schemaless":
 	case "get", "delete", "update":
 		cmd.StringVar(&id, "id", "", "attestation type UUID")
 	case "create":
@@ -63,6 +63,8 @@ func attestationTypeCommand(config CLIConfig, args []string) (string, error) {
 	switch subcommand {
 	case "list":
 		return getList(config, path)
+	case "schemaless":
+		return getRequest(config, path+"/schemaless")
 	case "get", "update", "delete":
 		parsedID, err := uuid.Parse(id)
 		if err != nil {

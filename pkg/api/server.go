@@ -153,6 +153,8 @@ func (s *Server) Routes() http.Handler {
 	// Slack notification settings
 	mux.HandleFunc("GET /api/v1/tenant/slack", s.handleGetSlack)
 	mux.HandleFunc("POST /api/v1/tenant/slack", withMutationRole(auth.RoleAdmin, s.handleSaveSlack))
+	mux.HandleFunc("GET /api/v1/tenant/attestation-settings", s.handleGetAttestationSettings)
+	mux.HandleFunc("POST /api/v1/tenant/attestation-settings", withMutationRole(auth.RoleAdmin, s.handleSaveAttestationSettings))
 
 	// Logical environments (aggregate physical environments)
 	mux.HandleFunc("GET /api/v1/logical-environments", s.handleListLogicalEnv)
@@ -193,6 +195,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/attestation-types/{id}", s.handleGetAttestationType)
 	mux.HandleFunc("PATCH /api/v1/attestation-types/{id}", withMutationRole(auth.RoleAdmin, s.handlePatchAttestationType))
 	mux.HandleFunc("DELETE /api/v1/attestation-types/{id}", withMutationRole(auth.RoleAdmin, s.handleDeleteAttestationType))
+	mux.HandleFunc("GET /api/v1/attestation-types/schemaless", s.handleSchemalessReport)
 
 	// Attestation API
 	mux.HandleFunc("POST /api/v1/attestations", withMutationRole(auth.RoleWriter, s.handleReportAttestation))
@@ -733,7 +736,17 @@ func (s *Server) handleCreateTrail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `INSERT INTO trails (id, flow_id, name, git_repository, git_commit, git_branch, git_message, git_committed_at, tags, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
-	_, err = s.q(r.Context()).ExecContext(r.Context(), query, trail.ID, trail.FlowID, trail.Name, trail.GitRepository, trail.GitCommit, trail.GitBranch, trail.GitMessage, committedAt, marshalJSONB(trail.Tags), trail.CreatedAt)
+	orgID, _ := principalOrg(r)
+	err = s.inTx(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(r.Context(), query, trail.ID, trail.FlowID, trail.Name, trail.GitRepository, trail.GitCommit, trail.GitBranch, trail.GitMessage, committedAt, marshalJSONB(trail.Tags), trail.CreatedAt); err != nil {
+			return err
+		}
+		if trail.GitCommit == "" {
+			return nil
+		}
+		// A new run can supersede its flow's earlier trail for the commit (#574).
+		return enqueueTrailChanged(r.Context(), tx, orgID, trail.ID, "trail")
+	})
 	if err != nil {
 		// A duplicate trail name for the flow (UNIQUE(flow_id, name)) is a
 		// client error, not a server fault — return 409 rather than 500.
@@ -781,8 +794,20 @@ func admissionToken() (token string, set bool) {
 // never refuses to start and never prints the token.
 func WarnAdmissionConfig() {
 	_, orgErr := uuid.Parse(os.Getenv("FIDES_ADMISSION_ORG_ID"))
-	if orgErr != nil && admission.Mode(os.Getenv("FIDES_ADMISSION_MODE")) == admission.ModeEnforce {
+	enforce := admission.Mode(os.Getenv("FIDES_ADMISSION_MODE")) == admission.ModeEnforce
+	if orgErr != nil && enforce {
 		log.Print("admission: FIDES_ADMISSION_MODE=enforce but FIDES_ADMISSION_ORG_ID is not a valid tenant; the webhook is denying every review")
+	}
+	raw := os.Getenv("FIDES_ADMISSION_STRICT")
+	strict, ok := admission.ParseStrict(raw)
+	if !ok {
+		log.Printf("admission: FIDES_ADMISSION_STRICT=%q is not audit, enforce or off; using audit", raw)
+	}
+	switch {
+	case strict == admission.StrictOff:
+		log.Print("admission: FIDES_ADMISSION_STRICT=off; unpinned images and images without attestations are not checked and not counted as would-deny")
+	case strict == admission.StrictAudit && enforce:
+		log.Print("admission: FIDES_ADMISSION_MODE=enforce but FIDES_ADMISSION_STRICT=audit; unpinned images and images without attestations are admitted and logged as would-deny")
 	}
 	switch tok, set := admissionToken(); {
 	case !set:
@@ -807,7 +832,9 @@ func (s *Server) handleAdmissionValidateToken(w http.ResponseWriter, r *http.Req
 
 // reviewAdmission denies Pods whose image digests are unregistered (shadow) or
 // non-compliant in Fides. Tenant from FIDES_ADMISSION_ORG_ID; mode from
-// FIDES_ADMISSION_MODE ("enforce" denies, default "audit" warns only).
+// FIDES_ADMISSION_MODE ("enforce" denies, default "audit" warns only); the
+// unpinned and no-evidence checks from FIDES_ADMISSION_STRICT (default
+// "audit" reports them as would-deny, "enforce" lets them deny, "off" skips).
 func (s *Server) reviewAdmission(w http.ResponseWriter, r *http.Request) {
 	var review admission.AdmissionReview
 	if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
@@ -833,6 +860,7 @@ func (s *Server) reviewAdmission(w http.ResponseWriter, r *http.Request) {
 	if mode != admission.ModeEnforce {
 		mode = admission.ModeAudit // safe default
 	}
+	strict, _ := admission.ParseStrict(os.Getenv("FIDES_ADMISSION_STRICT")) // unknown -> audit, warned at startup
 
 	orgID, err := uuid.Parse(os.Getenv("FIDES_ADMISSION_ORG_ID"))
 	if err != nil {
@@ -849,7 +877,7 @@ func (s *Server) reviewAdmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rv := &admission.Reviewer{Checker: admission.NewDBChecker(s.DB), Mode: mode}
+	rv := &admission.Reviewer{Checker: admission.NewDBChecker(s.DB), Mode: mode, Strict: strict}
 	writeReview(rv.Review(r.Context(), orgID, review.Request))
 }
 
@@ -932,7 +960,10 @@ func (s *Server) handleInboundWebhook(w http.ResponseWriter, r *http.Request) {
 			`INSERT INTO trails (id, flow_id, name, git_repository, git_commit, git_branch, git_message)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 			trailID, flowID, name, ti.Repository, commit, ti.Branch, ti.Message)
-		return e
+		if e != nil || commit == "" {
+			return e
+		}
+		return enqueueTrailChanged(r.Context(), tx, orgID, trailID, "trail")
 	})
 	if err != nil {
 		internalError(w, err)

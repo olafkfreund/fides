@@ -77,6 +77,51 @@ func TestAdmissionAuditAllowsUnpinnedImage(t *testing.T) {
 	}
 }
 
+const wouldDenySuffix = "(would deny with FIDES_ADMISSION_MODE=enforce and FIDES_ADMISSION_STRICT=enforce)"
+
+func TestAdmissionStrictUnpinnedImage(t *testing.T) {
+	const line = `admission: would-deny check=unpinned namespace="team-a" image="nginx:latest"`
+	body := `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"u5","namespace":"team-a","object":{"spec":{"containers":[{"name":"a","image":"nginx:latest"}]}}}}`
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for _, tc := range []struct {
+		mode, strict string
+		allowed      bool
+		text         string // in the denial message, or in a warning when allowed
+		lines        int
+	}{
+		{"enforce", "enforce", false, "is not digest-pinned", 0},
+		{"enforce", "", true, wouldDenySuffix, 1},
+		{"enforce", "bogus", true, wouldDenySuffix, 1},
+		{"audit", "enforce", true, wouldDenySuffix, 1},
+		{"enforce", "off", true, "is not digest-pinned", 0},
+	} {
+		buf.Reset()
+		t.Setenv("FIDES_ADMISSION_ORG_ID", uuid.NewString())
+		t.Setenv("FIDES_ADMISSION_MODE", tc.mode)
+		t.Setenv("FIDES_ADMISSION_STRICT", tc.strict)
+		resp := postReview(t, newTestServer(), body).Response
+		if resp == nil || resp.Allowed != tc.allowed {
+			t.Errorf("%s/%s: allowed = %v, want %v (%+v)", tc.mode, tc.strict, resp != nil && resp.Allowed, tc.allowed, resp)
+			continue
+		}
+		got := strings.Join(resp.Warnings, "\n")
+		if !tc.allowed {
+			got = resp.Status.Message
+		}
+		if !strings.Contains(got, tc.text) {
+			t.Errorf("%s/%s: %q does not contain %q", tc.mode, tc.strict, got, tc.text)
+		}
+		if tc.lines == 0 && strings.Contains(strings.Join(resp.Warnings, "\n"), "would deny") {
+			t.Errorf("%s/%s: unexpected would-deny warning: %v", tc.mode, tc.strict, resp.Warnings)
+		}
+		if n := strings.Count(buf.String(), line); n != tc.lines || strings.Count(buf.String(), "admission: would-deny") != tc.lines {
+			t.Errorf("%s/%s: %d would-deny lines, want %d: %s", tc.mode, tc.strict, n, tc.lines, buf.String())
+		}
+	}
+}
+
 const testAdmissionToken = "0123456789abcdef0123456789abcdef" // 32 chars
 
 // routeAdmission sends a review through the full router, so PathValue and the auth middleware are real.
@@ -217,6 +262,42 @@ func TestWarnAdmissionConfig(t *testing.T) {
 		}
 		if tc.token != "" && strings.Contains(out, tc.token) {
 			t.Errorf("%+v: warning printed the token", tc)
+		}
+	}
+}
+
+func TestWarnAdmissionConfigStrict(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	const audit, off, unknown = "logged as would-deny", "FIDES_ADMISSION_STRICT=off;", "is not audit, enforce or off"
+	for _, tc := range []struct {
+		mode, strict string
+		want         []string
+	}{
+		{"enforce", "", []string{audit}},
+		{"enforce", "enforce", nil},
+		{"audit", "bogus", []string{unknown}},
+		{"enforce", "off", []string{off}},
+		{"audit", "off", []string{off}},
+		{"audit", "", nil},
+	} {
+		buf.Reset()
+		t.Setenv("FIDES_ADMISSION_MODE", tc.mode)
+		t.Setenv("FIDES_ADMISSION_STRICT", tc.strict)
+		t.Setenv("FIDES_ADMISSION_ORG_ID", uuid.NewString())
+		t.Setenv("FIDES_ADMISSION_TOKEN", testAdmissionToken)
+		WarnAdmissionConfig()
+		for _, msg := range []string{audit, off, unknown} {
+			want := 0
+			for _, w := range tc.want {
+				if w == msg {
+					want = 1
+				}
+			}
+			if got := strings.Count(buf.String(), msg); got != want {
+				t.Errorf("%s/%s: %q logged %d times, want %d: %s", tc.mode, tc.strict, msg, got, want, buf.String())
+			}
 		}
 	}
 }
