@@ -100,15 +100,38 @@ Decisions (spec D1–D11):
 | O4 `download` fetches only the fixed HTTPS URLs via `outbound`, caps enforced | `go test ./pkg/vulnfeed -run TestHTTPSOpener`, local download smoke run | pre-merge |
 | O5 Tables are global and readable by `fides_app`, grants pinned | `TestVulnFeedGrantsIntegration` | pre-merge |
 | O6 EPSS streams and fails on empty, over-cap or over 1% bad rows | `go test ./pkg/vulnfeed -run TestParseEPSS` | pre-merge |
-| O7 Settings documented in docs, web, skill reference and Helm values | `bash scripts/check-docs-web-parity.sh` | pre-merge |
+| O7 Settings documented in docs, web, skill reference and Helm values | step 6 check: parity script plus `grep` content assertions on all four files | pre-merge |
 
 ## Steps
 
 1. `pkg/db/migrations/0035_vuln_feeds.sql` (new): create the migration and
    its grant test.
    - The SQL:
-     - the three `CREATE TABLE IF NOT EXISTS` statements exactly as in the
-       issue body (`vuln_feed_state`, `kev_entries`, `epss_scores`);
+     - these three tables, verbatim (the approved DDL from the issue body):
+
+       ```sql
+       CREATE TABLE IF NOT EXISTS vuln_feed_state (
+           feed VARCHAR(32) PRIMARY KEY,           -- 'kev' | 'epss' | 'osv:<Ecosystem>'
+           revision VARCHAR(128) NOT NULL,         -- KEV catalogVersion, EPSS score_date
+           imported_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+           row_count INTEGER NOT NULL DEFAULT 0
+       );
+       CREATE TABLE IF NOT EXISTS kev_entries (
+           cve_id VARCHAR(32) PRIMARY KEY,
+           vendor VARCHAR(255) NOT NULL DEFAULT '',
+           product VARCHAR(255) NOT NULL DEFAULT '',
+           date_added DATE,
+           due_date DATE,
+           known_ransomware BOOLEAN NOT NULL DEFAULT false
+       );
+       CREATE TABLE IF NOT EXISTS epss_scores (
+           cve_id VARCHAR(32) PRIMARY KEY,
+           score NUMERIC(6,5) NOT NULL,
+           percentile NUMERIC(6,5) NOT NULL,
+           score_date DATE NOT NULL
+       );
+       ```
+
      - a header comment: global public data, no `org_id`, deliberately not
        in `schema-rls.sql`;
      - a `DO $$ … $$` block with
@@ -121,13 +144,15 @@ Decisions (spec D1–D11):
      - create `fides_app NOLOGIN` if absent, inside a guarded `DO` block,
        and never drop it (the database is shared);
      - find the migration with `fs.Glob(migrationsFS, "migrations/*_vuln_feeds.sql")`
-       so a renumber does not break it, and re-execute its SQL (idempotent);
+       so a renumber does not break it, and `t.Fatalf` unless there is
+       exactly one match; then re-execute its SQL (idempotent);
      - assert `has_table_privilege('fides_app', t, p)` for the four
        privileges on the three tables;
      - assert `relrowsecurity = false` and no `org_id` column for each.
    → verify by `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/db -run 'TestVulnFeedGrantsIntegration|TestEveryOrgScopedTable|TestMigrate' -v`
-   Red: the same command before the SQL file exists fails, because the glob
-   finds no migration.
+   Red: with the test written and the DSN set, the same command before the
+   SQL file exists fails with "want exactly 1 *_vuln_feeds.sql migration,
+   got 0".
    Deps: none
    Traps:
    - Do not touch `schema.sql`, `0001_init.sql` or any `schema-rls.sql`
@@ -150,8 +175,13 @@ Decisions (spec D1–D11):
    - Unexported `capReader{r io.Reader; left int64}`: `Read` returns
      `ErrTooLarge` once more than the cap has been read. Never use
      `io.LimitReader` (D6).
-   - Constants and URLs: `KEVFile`, `EPSSFile`; `kevMax = 50 << 20`,
-     `epssMax = 100 << 20`; `DefaultURLs`. The comment says
+   - Constants and URLs: `KEVFile = "known_exploited_vulnerabilities.json"`,
+     `EPSSFile = "epss_scores-current.csv.gz"`; `kevMax = 50 << 20`,
+     `epssMax = 100 << 20` (unexported vars, so tests can shrink them);
+     `DefaultURLs` maps them to exactly
+     `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json`
+     and `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz`.
+     The comment says
      `// verified 2026-12-23: KEV 200 application/json; EPSS 302 same-origin to epss_scores-YYYY-MM-DD.csv.gz`.
    - `FromEnv() (open Opener, interval time.Duration, ok bool)`:
      - reads the three vars;
@@ -171,10 +201,12 @@ Decisions (spec D1–D11):
      - `TestDirOpener`: `../etc/passwd` opens `<dir>/passwd`, a fixture,
        not the real file;
      - `TestHTTPSOpener`, with a stub `RoundTripper`: it records the URL
-       and returns 200 / 404 / an over-cap body. It checks the requested
-       URL equals `DefaultURLs[name]` with no query, that non-200 is an
-       error, an over-cap read returns `ErrTooLarge`, and an unknown name
-       is an error;
+       and returns 200 / 404 / an over-cap body. It passes `DefaultURLs`
+       and checks each request's method is `GET` and its URL equals the
+       literal expected string written in the test (the two URLs above),
+       not `DefaultURLs[name]`, so a wrong host or path in the map fails.
+       It also checks that non-200 is an error, an over-cap read returns
+       `ErrTooLarge`, and an unknown name is an error;
      - `TestFromEnv` (table, with `t.Setenv`): unset, `off`, `bogus`, and
        `import` without a dir give `ok=false`; `import`+dir and `download`
        give `ok=true`; a bad or negative interval gives `24h`.
@@ -192,79 +224,135 @@ Decisions (spec D1–D11):
    Skills: none
 
 3. `pkg/vulnfeed/kev.go`, `pkg/vulnfeed/epss.go` (new): the imports.
-   - Split parsing from the database so the unit tests need no Postgres:
-     - `parseKEV(r io.Reader) (catalog string, []kevEntry, error)` uses
-       `json.NewDecoder` on a `capReader(kevMax)`;
-     - `parseEPSS(r io.Reader, emit func(cve string, score, pct float64) error) (revision, date string, good, bad int, err error)`
-       uses `gzip.NewReader` → `capReader(epssMax)` → `bufio`. It reads
-       line 1 (the comment, D11) itself, then `csv.NewReader` with
-       `ReuseRecord = true`; the header must be `cve,epss,percentile`. A
-       row is bad when it does not have 3 fields, the CVE is empty or over
-       32 characters, or the score or percentile does not parse or is
-       outside [0,1].
-   - `ImportKEV` and `ImportEPSS(ctx, db *sql.DB, open Opener) (string, int, error)`:
-     1. Open and parse. For KEV, read the stored revision (`SELECT revision
-        FROM vuln_feed_state WHERE feed=$1`); if it equals the new one,
-        return it with `n=0`, no tx.
-     2. `db.BeginTx`, then `SELECT pg_try_advisory_xact_lock(hashtext('fides-vulnfeed-<feed>'))`.
+   - Parsing is split from the database, so the unit tests need no
+     Postgres.
+   - **KEV parse:** `parseKEV(r io.Reader) (catalog string, []kevEntry, error)`.
+     - It wraps `r` in `capReader(kevMax)` and decodes one document with
+       `json.NewDecoder`.
+     - It then requires EOF: a second `dec.Decode(&json.RawMessage{})`
+       must return `io.EOF`. Anything else is an error: trailing garbage,
+       a second document, or `ErrTooLarge` from whitespace past the cap.
+       A valid catalog followed by junk is rejected, not imported.
+     - D7: zero entries is an error, and so is a revision that is empty or
+       over 128 characters.
+   - **EPSS stream:** two phases over one reader chain, so the revision is
+     known before any write.
+     - `openEPSS(r io.Reader) (*epssStream, error)` builds
+       `gzip.NewReader(r)` → `capReader(epssMax)` → `bufio.Reader`. It
+       reads line 1 only, `#model_version:<v>,score_date:<ts>` (D11), and
+       stores `revision` (the whole `<ts>`, 1–128 characters) and `date`
+       (`<ts>[:10]`, parsed as `2006-01-02`). A bad line 1 is an error. The
+       reader is left at the CSV header.
+     - `(*epssStream).rows(emit func(cve string, score, pct float64) error) (good, bad int, err error)`
+       reads on from the same `bufio.Reader` with `csv.NewReader`
+       (`ReuseRecord = true`, `FieldsPerRecord = -1`). The header must be
+       exactly `cve,epss,percentile`. It owns the D7 threshold: when the
+       stream ends it returns `ErrTooManyBadRows` if `good == 0` or
+       `bad*100 > good+bad`.
+     - `(*epssStream).Close()` closes the gzip reader. The importer closes
+       the opener's `io.ReadCloser` with `defer`, and the stream with
+       `defer` after a successful `openEPSS`.
+   - **EPSS fatal versus bad rows** (F3):
+     - Any error from `csv.Reader.Read` other than `io.EOF` is fatal and
+       returned at once, never counted as a bad row. That covers a gzip
+       checksum or header error, a truncated stream
+       (`io.ErrUnexpectedEOF`), `ErrTooLarge` and a CSV quoting
+       `*csv.ParseError`.
+     - An error from `emit` (the `COPY` `Exec`) is fatal too.
+     - A bad row is a record that was read without error but has a field
+       count other than 3, an empty CVE or one over 32 characters, or a
+       score or percentile that fails `strconv.ParseFloat` or fails
+       `v >= 0 && v <= 1`. That form also rejects `NaN`, where `v < 0 || v > 1`
+       is false.
+   - **`ImportKEV` and `ImportEPSS(ctx, db *sql.DB, open Opener) (string, int, error)`:**
+     1. Open the file. KEV: `parseKEV`. EPSS: `openEPSS`, which reads line 1
+        only, so the revision is known before any write.
+     2. Pre-check: `SELECT revision FROM vuln_feed_state WHERE feed=$1`. If
+        it equals the new revision, return it with `n=0` and write nothing.
+     3. Call the test hook `afterPrecheck` (an unexported
+        `var afterPrecheck func()`, nil in production) if it is set.
+     4. `db.BeginTx`, then `SELECT pg_try_advisory_xact_lock(hashtext('fides-vulnfeed-<feed>'))`.
         If false → `ErrBusy`.
-     3. Re-read the revision inside the tx (D8); equal → roll back and
-        return.
-     4. `DELETE FROM kev_entries` / `epss_scores`.
-     5. `tx.Prepare(pq.CopyIn(table, cols...))`, one `Exec` per row, then
-        a final `Exec()` and `Close`.
-     6. Upsert `vuln_feed_state (feed, revision, imported_at, row_count)`
-        with `ON CONFLICT (feed) DO UPDATE`.
-     7. Commit.
-   - EPSS streams: the revision is only known after line 1, so open the
-     stream, parse line 1, check the stored revision, and only then begin
-     the tx and copy rows as `emit` yields them. After the stream ends,
-     enforce D7 before commit: `good == 0` or `bad*100 > good+bad` →
-     roll back with an error.
-   - KEV rules:
-     - D7: zero entries → error;
-     - dates `time.Parse("2006-01-02")`, empty or invalid → NULL;
+     5. Re-read the revision inside the tx (D8). If it is equal, roll back
+        and return `n=0`.
+     6. `DELETE FROM kev_entries` / `epss_scores`.
+     7. `tx.Prepare(pq.CopyIn(table, cols...))`, one `Exec` per row, then
+        the final `Exec()` and `Close`. EPSS rows go straight from
+        `rows(emit)` into the `COPY`, never into a slice. Any error from
+        `rows`, fatal or `ErrTooManyBadRows`, rolls back.
+     8. Upsert `vuln_feed_state (feed, revision, imported_at, row_count)`
+        with `ON CONFLICT (feed) DO UPDATE SET revision, imported_at = now(), row_count`.
+     9. Commit. Every error path rolls back through `defer tx.Rollback()`.
+   - **KEV field rules:**
+     - dates use `time.Parse("2006-01-02")`; empty or invalid → NULL;
      - `known_ransomware = (knownRansomwareCampaignUse == "Known")`;
      - vendor and product are truncated to 255 runes.
-   - `var ErrBusy = errors.New("vulnfeed: another import holds the lock")`.
-   - New fixtures:
-     - `pkg/vulnfeed/testdata/known_exploited_vulnerabilities.json`, with
-       3 entries, one ransomware `Known`, one with an empty `dueDate`;
-     - the EPSS `.csv.gz` is written by a test helper with `gzip.Writer`
-       into `t.TempDir()`, so no binary is committed.
+   - `var ErrBusy = errors.New("vulnfeed: another import holds the lock")`
+     and `var ErrTooManyBadRows`.
+   - New fixture `pkg/vulnfeed/testdata/known_exploited_vulnerabilities.json`:
+     3 entries, one with ransomware `Known` and one with an empty `dueDate`.
+     The EPSS `.csv.gz` inputs are built by a test helper with
+     `gzip.Writer` in `t.TempDir()`; no binary is committed.
    - New `pkg/vulnfeed/import_test.go`:
-     - `TestParseKEV`;
-     - `TestParseEPSSHeader`, for both the `+0000` and the `Z` forms;
-     - `TestParseEPSSBadRows`: 1 bad in 100 passes, 2 bad in 100 fails;
-     - `TestParseEPSSEmpty`;
-     - `TestParseEPSSTooLarge`, with a small cap injected through an
-       unexported var.
+     - `TestParseKEV`, plus:
+       - with `kevMax` shrunk to the fixture's exact length it passes, and
+         at length − 1 it fails with `ErrTooLarge`;
+       - a valid catalog followed by `garbage`, and a valid catalog
+         followed by whitespace past the cap, both fail;
+     - `TestParseEPSSHeader`: both the `+0000` and the `Z` forms, and the
+       reader is left at the header;
+     - `TestParseEPSSBadRows`, through `rows`:
+       - 1 bad in 100 passes, 2 bad in 100 gives `ErrTooManyBadRows`;
+       - the bad cases are a wrong field count, `NaN`, `1.5`, `-0.1` and an
+         empty CVE;
+     - `TestParseEPSSFatal`, through `rows`, where each case returns a
+       non-nil error that is not `ErrTooManyBadRows`, after 50 good rows
+       were emitted:
+       - a gzip stream cut short;
+       - a corrupted gzip trailer (checksum);
+       - `epssMax` shrunk so the cap hits mid-stream;
+       - `emit` returning an error;
+     - `TestParseEPSSEmpty`: header only → `ErrTooManyBadRows`.
    - New `pkg/vulnfeed/import_integration_test.go`, with
-     `TestIntegrationImportKEV` and `TestIntegrationImportEPSS`. Each skips
-     without `FIDES_TEST_DB_DSN`, runs `db.Migrate`, then:
+     `TestIntegrationImportKEV` and `TestIntegrationImportEPSS`. Each test
+     skips without `FIDES_TEST_DB_DSN`, runs `db.Migrate`, and cleans only
+     its own feed's rows at start. Then it:
      - imports and checks the rows and `vuln_feed_state`;
      - re-imports the same revision: `n=0`, `imported_at` unchanged;
-     - imports a new revision with different rows: old rows gone, new
-       count;
+     - imports a new revision with different rows: the old rows are gone
+       and the count is new;
+     - **recheck under lock (D8):** sets `afterPrecheck` to a function that
+       clears itself, then runs a complete import of revision R. The outer
+       import of the same R then passes its pre-check (it read the old
+       revision), takes the lock, re-reads R, and returns `n=0`.
+       `imported_at` must equal the inner commit's value. Without step 5
+       the outer import would rewrite the rows and the timestamp, so the
+       test fails;
      - in a second tx, holds `pg_advisory_xact_lock(hashtext('fides-vulnfeed-<feed>'))`
        and imports a third revision: `ErrBusy`, the table unchanged;
-     - EPSS only: a file with 2% bad rows fails and leaves the previous
-       rows.
-
-     Each test cleans only its own tables (`DELETE FROM kev_entries` etc.)
-     at start.
+     - **a rejected import keeps everything:** with revision R1 imported,
+       a failing R2 must leave the rows, `revision`, `row_count` and
+       `imported_at` exactly as after R1. The failing R2 is, for KEV, a
+       valid catalog plus trailing garbage. For EPSS there are two cases:
+       one with 2% bad rows, and one with valid rows followed by a
+       truncated gzip.
    → verify by `go test -count=1 ./pkg/vulnfeed -run 'TestParse' -v` and `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/vulnfeed -run Integration -v`
-   Red: the integration command before `kev.go` and `epss.go` exist fails
-   (undefined `ImportKEV`).
+   Red: write the tests and stub `ImportKEV` / `ImportEPSS` without step 5
+   (no re-check under the lock). The recheck subtest then fails, because
+   `imported_at` changes. Before the stubs, the command fails to compile.
    Deps: 1, 2
    Traps:
    - `pq.CopyIn` requires a tx and a final empty `Exec()`; skipping it
      loses the buffered rows.
    - A duplicate CVE in a file fails the `COPY` (primary key) and rolls
      back. That is acceptable and fails closed.
+   - `gzip.Reader` reports a checksum error only when it reaches the end
+     of the stream, so `rows` must read to `io.EOF`, never stop early on a
+     row count.
    - Never log row contents.
    - `hashtext` returns int4, which casts to the bigint key, fine.
-   - The shared test DB: do not drop the tables.
+   - The shared test DB: do not drop the tables. Reset `afterPrecheck`
+     with `t.Cleanup`.
    Skills: none
 
 4. `pkg/vulnfeed/run.go` (new) and `cmd/server/main.go:215-258`: the
@@ -329,6 +417,10 @@ Decisions (spec D1–D11):
    - `charts/fides/values.yaml:54-57`: add `FIDES_VULN_FEEDS: "off"` under
      `env:`.
    → verify by `bash scripts/check-docs-web-parity.sh && diff docs/setup.md web/setup.md && markdownlint-cli2 docs/setup.md web/setup.md .claude/skills/fides/reference/configuration.md`
+   plus these content assertions, each of which must exit 0:
+   - `for f in docs/setup.md web/setup.md .claude/skills/fides/reference/configuration.md; do for v in FIDES_VULN_FEEDS FIDES_VULN_FEEDS_DIR FIDES_VULN_FEEDS_INTERVAL; do grep -q "\`$v\`" "$f" || { echo "missing $v in $f"; exit 1; }; done; done`
+   - `grep -qx '  FIDES_VULN_FEEDS: "off"' charts/fides/values.yaml`
+   - `grep -q 'Vulnerability feeds (optional)' docs/setup.md`
    Deps: none
    Traps:
    - The `docs/` and `web/` copies must keep identical `##`/`###`
@@ -345,12 +437,45 @@ Decisions (spec D1–D11):
      with `-run 'Integration|EndToEnd'` against `postgres:15-alpine` on
      port 55477.
    - `bash scripts/check-docs-web-parity.sh`.
-   - Smoke runs:
-     - run `go run ./cmd/server` against that Postgres with
-       `FIDES_VULN_FEEDS=import` and a dir holding the fixtures, and see
-       one log line per feed;
-     - once with `download`, and see the real KEV and EPSS revisions. This
-       is the only network use: a manual run, never a test.
+   - Smoke runs. They need inputs that outlive any test, the server's own
+     env (`DB_DSN`, `cmd/server/main.go:37`), and a non-superuser role,
+     because RLS is on by default and the server refuses a superuser
+     (`cmd/server/main.go:103`, `pkg/db/rls_enabled.go:23`). They connect
+     as an application role, so they also exercise the grants.
+     - Inputs, in a fresh directory outside any test:
+
+       ```bash
+       S=$(mktemp -d -p /tmp/claude-1000 vulnfeed-smoke.XXXX)
+       mkdir -p "$S/feeds" "$S/evidence"
+       cp pkg/vulnfeed/testdata/known_exploited_vulnerabilities.json "$S/feeds/"
+       printf '#model_version:v2026.06.15,score_date:2026-12-23T12:00:20Z\ncve,epss,percentile\nCVE-2021-44228,0.94358,0.99957\nCVE-2024-3094,0.85000,0.99000\n' \
+         | gzip -c > "$S/feeds/epss_scores-current.csv.gz"
+       ```
+
+     - Application role on the step's Postgres (port 55477), using the
+       documented recipe (`docs/UPGRADING.md:280-284`):
+
+       ```bash
+       docker exec -i <container> psql -U postgres -d fides <<'SQL'
+       DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='fides_app') THEN
+         CREATE ROLE fides_app NOLOGIN; END IF; END $$;
+       ALTER ROLE fides_app LOGIN PASSWORD 'app' NOSUPERUSER NOBYPASSRLS;
+       GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO fides_app;
+       GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO fides_app;
+       GRANT CREATE, USAGE ON SCHEMA public TO fides_app;
+       GRANT postgres TO fides_app;
+       SQL
+       ```
+
+     - Import mode: `DB_DSN='host=localhost port=55477 user=fides_app password=app dbname=fides sslmode=disable' PORT=18583 STORAGE_LOCAL_DIR="$S/evidence" FIDES_VULN_FEEDS=import FIDES_VULN_FEEDS_DIR="$S/feeds" go run ./cmd/server`.
+       Expect `vulnfeed: kev revision …, 3 rows` and
+       `vulnfeed: epss revision 2026-12-23T12:00:20Z, 2 rows`. Stop it with
+       Ctrl-C.
+     - Download mode: the same command with `FIDES_VULN_FEEDS=download` and
+       no dir. Expect the real KEV `catalogVersion` and the EPSS
+       `score_date`. This is the only network use: a manual run, never a
+       test.
+     - Remove `$S` afterwards.
    → verify by every command exiting 0, plus the smoke log lines.
    Deps: 1-6
    Traps:
@@ -392,3 +517,12 @@ None yet.
 ## Evidence
 
 ## Review triage
+
+- codex r1: 7 findings
+- codex r1 F1 [blocker] EPSS revision only known after the whole parse, threshold owner unclear => fixed (plan: step 3 splits `openEPSS` (line 1 only, revision before any write, reader left at the header) from `rows(emit)`, which owns the D7 threshold; gzip and opener close ownership stated)
+- codex r1 F2 [blocker] KEV single `Decode` accepts trailing data past the cap => fixed (plan: step 3 requires a second `Decode` to return `io.EOF`; cap-exact and cap−1 tests, trailing garbage and whitespace tests, integration check that a rejected import keeps rows and revision)
+- codex r1 F3 [blocker] EPSS fatal stream errors could count as bad rows => fixed (plan: step 3 defines every non-EOF `csv.Reader.Read` error and every `emit` error as fatal; bad-row checks use `v >= 0 && v <= 1` so `NaN` is bad; `TestParseEPSSFatal` plus an integration case with a truncated gzip after valid rows keeps the old state)
+- codex r1 F4 Step 1 red needs exactly one glob match, and the D8 recheck is untested => fixed (plan: step 1 fails unless there is exactly one match; step 3 adds an `afterPrecheck` hook test where an inner import commits the same revision before the outer one takes the lock, and the step 3 red is that subtest failing without the recheck)
+- codex r1 F5 DDL and URLs deferred to the issue; URL test is tautological => fixed (plan: step 1 holds the DDL verbatim, step 2 holds both literal URLs, and `TestHTTPSOpener` asserts GET and the literal URL strings, not `DefaultURLs[name]`)
+- codex r1 F6 Smoke-run inputs vanish with `t.TempDir()` and the server env is wrong => fixed (plan: step 7 builds the inputs in a `mktemp` dir, makes `fides_app` with the `docs/UPGRADING.md:280-284` recipe, and runs with `DB_DSN`, `PORT` and `STORAGE_LOCAL_DIR` as that non-superuser role)
+- codex r1 F7 O7 check does not assert the skill rows or the Helm value => fixed (plan: step 6 adds `grep` assertions for all three vars in the three docs, the Helm value line and the setup subsection; the Done when row points at them)
