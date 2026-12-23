@@ -13,6 +13,7 @@ import (
 
 	"fides/pkg/db"
 	"fides/pkg/events"
+	"fides/pkg/gitstatus"
 	"fides/pkg/ledger"
 	"fides/pkg/models"
 )
@@ -124,6 +125,23 @@ func insertAttestation(ctx context.Context, tx *sql.Tx, att *models.Attestation,
 			"attestation":      att.Name,
 			"attestation_type": att.TypeName,
 			"compliant":        att.IsCompliant,
+		}); err != nil {
+			return err
+		}
+	}
+
+	// Every producer writes through here, so every attestation refreshes the
+	// fides/gate status, atomically with the row (#574).
+	if os.Getenv("FIDES_EVENTS_ENABLED") == "true" {
+		var org uuid.UUID
+		if ingestOrg != nil {
+			org = *ingestOrg
+		} else if err := tx.QueryRowContext(ctx,
+			`SELECT f.org_id FROM trails t JOIN flows f ON f.id = t.flow_id WHERE t.id = $1`, att.TrailID).Scan(&org); err != nil {
+			return err
+		}
+		if err := events.Enqueue(ctx, tx, org, gitstatus.TrailChangedEventType, map[string]any{
+			"trail_id": att.TrailID.String(), "cause": "attestation",
 		}); err != nil {
 			return err
 		}

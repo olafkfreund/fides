@@ -214,3 +214,147 @@ func TestSinkIgnoresUnrelatedEventsAndHosts(t *testing.T) {
 		t.Fatalf("unconfigured host should be a no-op: %v", err)
 	}
 }
+
+// postedStatus is one commit-status request seen by a fake provider.
+type postedStatus struct{ context, state, description string }
+
+// recordingProvider is a GitHub or GitLab fake that records every status post.
+func recordingProvider(t *testing.T, provider string) (*httptest.Server, *[]postedStatus) {
+	t.Helper()
+	var got []postedStatus
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode: %v", err)
+		}
+		ctxKey := "context"
+		if provider == ProviderGitLab {
+			ctxKey = "name"
+		}
+		got = append(got, postedStatus{body[ctxKey], body["state"], body["description"]})
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &got
+}
+
+func gateSink(srv *httptest.Server, provider string, gate GatePublisher) *Sink {
+	host, repo := "github.com", "https://github.com/acme/widgets.git"
+	if provider == ProviderGitLab {
+		host, repo = "gitlab.com", "https://gitlab.com/acme/widgets.git"
+	}
+	s := NewSink(fakeLoader{
+		providers: []ProviderConfig{{Provider: provider, Host: host, APIBase: srv.URL, Token: "t"}},
+		trail:     TrailGit{Repository: repo, Commit: "abc"},
+	}, "https://fides.example.com")
+	s.Gate = gate
+	return s
+}
+
+func fixedGate(g GateResult, called *int) GatePublisher {
+	return func(_ context.Context, _, _ uuid.UUID, publish func(GateResult) error) error {
+		if called != nil {
+			*called++
+		}
+		return publish(g)
+	}
+}
+
+func trailEvent(eventType string, extra map[string]any) events.Event {
+	p := map[string]any{"trail_id": uuid.New().String()}
+	for k, v := range extra {
+		p[k] = v
+	}
+	payload, _ := json.Marshal(p)
+	return events.Event{ID: uuid.New(), OrgID: uuid.New(), Type: eventType, Payload: payload}
+}
+
+func TestSinkGateStatus(t *testing.T) {
+	for _, tc := range []struct{ provider, fail string }{
+		{ProviderGitHub, "failure"},
+		{ProviderGitLab, "failed"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			srv, got := recordingProvider(t, tc.provider)
+			held := gateSink(srv, tc.provider, fixedGate(GateResult{Trails: 1, Held: 1, Failed: 1, NoApproval: 1}, nil))
+			if err := held.Deliver(context.Background(), trailEvent(TrailChangedEventType, nil)); err != nil {
+				t.Fatalf("Deliver: %v", err)
+			}
+			ok := gateSink(srv, tc.provider, fixedGate(GateResult{Approved: true, Trails: 1}, nil))
+			if err := ok.Deliver(context.Background(), trailEvent(TrailChangedEventType, nil)); err != nil {
+				t.Fatalf("Deliver: %v", err)
+			}
+			want := []postedStatus{
+				{"fides/gate", tc.fail, "Fides gate on hold: 1 failed control(s), 1 trail(s) without human approval"},
+				{"fides/gate", "success", "Fides: change gate approved"},
+			}
+			if fmt.Sprint(*got) != fmt.Sprint(want) {
+				t.Fatalf("posted %v, want %v", *got, want)
+			}
+		})
+	}
+}
+
+func TestSinkComplianceUnchanged(t *testing.T) {
+	srv, got := recordingProvider(t, ProviderGitHub)
+	calls := 0
+	s := gateSink(srv, ProviderGitHub, fixedGate(GateResult{Approved: true, Trails: 1}, &calls))
+	if err := s.Deliver(context.Background(), trailEvent(EventType, map[string]any{"compliant": false})); err != nil {
+		t.Fatalf("Deliver: %v", err)
+	}
+	want := []postedStatus{{"fides/compliance", "failure", "Fides: compliance gate failed"}}
+	if fmt.Sprint(*got) != fmt.Sprint(want) || calls != 0 {
+		t.Fatalf("posted %v (gate calls %d), want %v and no gate call", *got, calls, want)
+	}
+}
+
+func TestSinkWithoutGate(t *testing.T) {
+	srv, got := recordingProvider(t, ProviderGitHub)
+	s := gateSink(srv, ProviderGitHub, nil)
+	if err := s.Deliver(context.Background(), trailEvent(TrailChangedEventType, nil)); err != nil {
+		t.Fatalf("Deliver trail.changed: %v", err)
+	}
+	if len(*got) != 0 {
+		t.Fatalf("nil Gate posted %v", *got)
+	}
+	if err := s.Deliver(context.Background(), trailEvent(EventType, map[string]any{"compliant": true})); err != nil {
+		t.Fatalf("Deliver compliance.evaluated: %v", err)
+	}
+	if len(*got) != 1 || (*got)[0].context != "fides/compliance" {
+		t.Fatalf("posted %v, want one fides/compliance", *got)
+	}
+}
+
+func TestSinkGateErrorFails(t *testing.T) {
+	srv, got := recordingProvider(t, ProviderGitHub)
+	boom := fmt.Errorf("gate unavailable")
+	s := gateSink(srv, ProviderGitHub, func(context.Context, uuid.UUID, uuid.UUID, func(GateResult) error) error { return boom })
+	if err := s.Deliver(context.Background(), trailEvent(TrailChangedEventType, nil)); err != boom {
+		t.Fatalf("Deliver = %v, want %v", err, boom)
+	}
+	if len(*got) != 0 {
+		t.Fatalf("posted %v on a gate error", *got)
+	}
+}
+
+func TestGateDescription(t *testing.T) {
+	for _, tc := range []struct {
+		g    GateResult
+		want string
+	}{
+		{GateResult{Approved: true, Trails: 1}, "Fides: change gate approved"},
+		{GateResult{Trails: 1, Held: 1, Failed: 2}, "Fides gate on hold: 2 failed control(s)"},
+		{GateResult{Trails: 1, Held: 1, Missing: 3}, "Fides gate on hold: 3 control(s) missing evidence"},
+		{GateResult{Trails: 1, Held: 1, NoApproval: 1}, "Fides gate on hold: 1 trail(s) without human approval"},
+		{GateResult{Trails: 3, Held: 2, Failed: 1, Missing: 2, NoApproval: 2},
+			"Fides gate on hold (2 of 3 trails): 1 failed control(s), 2 control(s) missing evidence, 2 trail(s) without human approval"},
+	} {
+		if got := gateDescription(tc.g); got != tc.want {
+			t.Errorf("gateDescription(%+v) = %q, want %q", tc.g, got, tc.want)
+		}
+	}
+	big := gateDescription(GateResult{Trails: 999999, Held: 999999, Failed: 999999999, Missing: 999999999, NoApproval: 999999})
+	if len(big) > 140 {
+		t.Fatalf("description is %d characters, over GitHub's 140: %q", len(big), big)
+	}
+}

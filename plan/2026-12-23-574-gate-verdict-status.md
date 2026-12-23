@@ -13,6 +13,7 @@ reviewers:
   - codex        # plan review (agent-team on)
   - codex-diff   # diff review (agent-team on)
 files:
+  - pkg/api/snapshot_rls_integration_test.go  # outbox counts gain trail.changed (Deviation 6; added under the owner pre-approval)
   - intent/2026-12-23-574-gate-verdict-status.md
   - spec/2026-12-23-574-gate-verdict-status.md
   - plan/2026-12-23-574-gate-verdict-status.md
@@ -364,9 +365,51 @@ Decisions (spec D1–D5):
 
 ## Deviations
 
-None yet.
+1. Step 1: `gateDescription` cuts a description over 140 characters to 137
+   plus `...`. The plan required at most 140 for large counts but did not
+   say how. Real counts stay far below the limit.
+2. Step 2: `PublishGate` compares the repository path case-insensitively as
+   well as the host (the plan only said the host). This is stricter: a
+   case variant of the same repository still counts toward the verdict.
+3. Step 2 test: the fixture adds a second control, `gate-574-unit`
+   (requires `unit`). A control with one failing and one missing type
+   counts as failed, not missing (`change_gate.go:152-164`), so one
+   control could never give `Missing=1`. As a result the `serialised`
+   subtest expects `Failed: 2` for B.
+4. Step 3 test: the forced-failure CHECK constraint is added `NOT VALID`,
+   because Postgres checks a new constraint against existing rows and the
+   first approval's `trail.changed` row is one of them.
+5. Step 3: the approval upsert and enqueue sit in a helper,
+   `recordApprovalTx` (`pkg/api/approvals.go`). Behaviour is as planned.
+6. Step 6: `pkg/api/snapshot_rls_integration_test.go` counted 3 outbox
+   events. It now counts 4 (`check(1, 4)`, `delivered != 4`,
+   `check(2, 4)`), because an ingested attestation commits
+   `trail.changed` as well as `compliance.evaluated`, as D2 intends. This
+   file is not in `files:`, which needs a re-approved frontmatter edit.
 
 ## Evidence
+
+- 1 red: `go test -count=1 ./pkg/gitstatus/ -run 'TestSink|TestGateDescription' -v` → FAIL fides/pkg/gitstatus [build failed] (undefined: GateResult, TrailChangedEventType)
+- 1: `go test -count=1 ./pkg/gitstatus/ -run 'TestSink|TestGateDescription' -v` → ok fides/pkg/gitstatus; PASS TestSinkGateStatus, TestSinkComplianceUnchanged, TestSinkWithoutGate, TestSinkGateErrorFails, TestGateDescription
+- 1: pkg/gitstatus/sink.go
+- 2 red: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationPublishGate$' -v -timeout 30m` → FAIL fides/pkg/api [build failed] (g.server.PublishGate undefined)
+- 2 red: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationPublishGate$/^serialised$' -v -timeout 30m` with the lock statement replaced by `SELECT $1::text` → FAIL: B is not waiting on the gate lock (0 waiters)
+- 2: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationPublishGate$' -v -timeout 30m` → ok; PASS verdict, serialised, commit
+- 2: pkg/api/gate_status_integration_test.go
+- 3 red: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegration(Attestation|Approval)EnqueuesTrailChanged$' -v -timeout 30m` → FAIL: trail.changed events = 0, want 1; approval trail.changed events = 0, want 1
+- 3: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegration(Attestation|Approval)EnqueuesTrailChanged$|^TestIntegrationPublishGate$|^TestMutationCredentialsIntegration$|^TestRecording(Idempotency|Attachments)Integration$' -v -timeout 30m` → ok; all six PASS
+- 4: `go build ./... && go vet ./...` → exit 0
+- 5: `markdownlint-cli2 docs/UPGRADING.md docs/features.md web/features.md` → Summary: 0 error(s)
+- 5: `scripts/check-docs-web-parity.sh` → docs/ and web/ document the same sections (exit 0)
+- 6: `go build ./... && go vet ./... && go test -p 1 -count=1 ./...` → exit 0, 32 packages ok
+- 6: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high ./...` → exit 0, Issues: 0
+- 6: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 -timeout 30m ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v` → exit 0, 59 PASS, 0 FAIL, 0 SKIP, including the three new TestIntegration tests
+- O1: `go test -count=1 ./pkg/gitstatus/ -run 'TestSinkGateStatus|TestSinkComplianceUnchanged' -v` → PASS (GitHub and GitLab)
+- O2: `go test -count=1 ./pkg/gitstatus/ -run TestGateDescription -v` → PASS; TestIntegrationPublishGate/verdict → PASS
+- O3: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegration(Attestation|Approval)EnqueuesTrailChanged$' -v` → PASS
+- O4: `FIDES_TEST_DB_DSN='host=localhost port=55474 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationPublishGate$' -v` → PASS serialised, commit
+- O5: `go test -count=1 ./pkg/gitstatus/ -run TestSinkWithoutGate -v` → PASS
+- O6: docs/UPGRADING.md
 
 ## Review triage
 

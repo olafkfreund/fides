@@ -2,11 +2,18 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
+
+	"fides/pkg/db"
+	"fides/pkg/gitstatus"
 )
 
 // computeChangeGate evaluates a trail's evidence against the org's active
@@ -244,4 +251,97 @@ func (s *Server) handleChangeGate(w http.ResponseWriter, r *http.Request) {
 		out["segregation_of_duties"] = sod
 	}
 	writeJSON(w, out)
+}
+
+// PublishGate is the gitstatus.GatePublisher behind the fides/gate status. It
+// computes the change-gate verdict of trailID's commit and hands it to publish
+// while holding a per-commit lock, so two dispatchers cannot post an older
+// verdict last. It only reads.
+//
+// The verdict counts, in the org, the newest trail of each flow with the same
+// commit and repository: a re-run supersedes its own flow's earlier run, and
+// every flow that recorded the commit must pass.
+func (s *Server) PublishGate(ctx context.Context, orgID, trailID uuid.UUID, publish func(gitstatus.GateResult) error) error {
+	return db.WithOrgScope(ctx, s.DB, orgID.String(), func(tx *sql.Tx) error {
+		var repoURL, commit string
+		err := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(git_repository, ''), COALESCE(git_commit, '') FROM trails WHERE id = $1`, trailID).
+			Scan(&repoURL, &commit)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && commit == "") {
+			return nil // nothing to gate
+		}
+		if err != nil {
+			return err
+		}
+		repo, err := gitstatus.ParseRepo(repoURL)
+		if err != nil {
+			return err
+		}
+		// The provider keys a status by commit and context, so serialise per commit.
+		if _, err := tx.ExecContext(ctx,
+			`SELECT pg_advisory_xact_lock(hashtextextended('gate-status:' || lower($1), 0))`, commit); err != nil {
+			return err
+		}
+
+		// Read every row and close before computing: one transaction is one connection.
+		rows, err := tx.QueryContext(ctx,
+			`SELECT t.id, t.flow_id, COALESCE(t.git_repository, '') FROM trails t JOIN flows f ON f.id = t.flow_id
+			 WHERE f.org_id = $1 AND lower(t.git_commit) = lower($2)
+			 ORDER BY t.flow_id, t.created_at DESC, t.id DESC`, orgID, commit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		seen := map[uuid.UUID]bool{}
+		var counted []uuid.UUID
+		for rows.Next() {
+			var id, flow uuid.UUID
+			var r string
+			if err := rows.Scan(&id, &flow, &r); err != nil {
+				return err
+			}
+			if seen[flow] {
+				continue
+			}
+			other, perr := gitstatus.ParseRepo(r)
+			if perr != nil || !strings.EqualFold(other.Host, repo.Host) || !strings.EqualFold(other.Path, repo.Path) {
+				continue
+			}
+			seen[flow] = true
+			counted = append(counted, id)
+		}
+		// A dropped row here changes the verdict, so it cannot be treated as "no rows".
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+
+		q := db.WithQuerier(ctx, tx)
+		var res gitstatus.GateResult
+		for _, id := range counted {
+			g, err := s.computeChangeGate(q, orgID, id)
+			if err != nil {
+				return err
+			}
+			approved, ok1 := g["approved"].(bool)
+			failed, ok2 := g["failed"].([]map[string]any)
+			missing, ok3 := g["missing_evidence"].([]map[string]any)
+			approvals, ok4 := g["approvals"].(map[string]any)
+			humans, ok5 := approvals["human_approvers"].(int)
+			if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
+				return fmt.Errorf("change gate for trail %s: unexpected result shape", id)
+			}
+			res.Trails++
+			if !approved {
+				res.Held++
+			}
+			res.Failed += len(failed)
+			res.Missing += len(missing)
+			if humans == 0 {
+				res.NoApproval++
+			}
+		}
+		res.Approved = res.Trails > 0 && res.Held == 0
+		return publish(res)
+	})
 }

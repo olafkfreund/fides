@@ -217,9 +217,14 @@ func main() {
 	// with none registered it idles, leaving events durably queued. Stops with ctx.
 	if os.Getenv("FIDES_EVENTS_ENABLED") == "true" {
 		secrets := vault.NewProvider(ctx)
+		gs := gitstatus.NewSink(gitstatus.NewDBLoader(db, secrets), os.Getenv("FIDES_PUBLIC_URL"))
+		// fides/gate is additive and on by default; the switch is a kill switch (#574).
+		if os.Getenv("FIDES_GITSTATUS_GATE") != "false" {
+			gs.Gate = server.PublishGate
+		}
 		sinks := []events.Sink{
 			webhooks.NewSink(webhooks.NewDBLoader(db, secrets)),
-			gitstatus.NewSink(gitstatus.NewDBLoader(db, secrets), os.Getenv("FIDES_PUBLIC_URL")),
+			gs,
 			servicenow.NewITOMSink(servicenow.NewDBLoader(db, secrets)),
 			servicenow.NewCMDBSink(servicenow.NewDBLoader(db, secrets)),
 			func() events.Sink {
