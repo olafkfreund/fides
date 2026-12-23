@@ -1,5 +1,5 @@
 ---
-status: approved
+status: draft
 issue: 575
 intent: intent/2026-12-23-575-admission-positive-evidence.md
 ---
@@ -17,9 +17,13 @@ intent: intent/2026-12-23-575-admission-positive-evidence.md
     attestations; it also sets a new `ImageStatus.Attested = total > 0`
     (false when there is no trail). `Compliant` keeps its meaning (no
     failing attestation), so the old check is untouched. No SQL change.
-  - `unpinned`: an image reference without a valid `@sha256:` digest
-    (`extractDigest`, `pkg/admission/admission.go:87-105`, returns `""`)
-    fails.
+  - `unpinned`: an image reference whose text after the first
+    `@sha256:` is not exactly 64 lowercase hex characters fails.
+    `extractDigest` (`pkg/admission/admission.go:87-105`) accepts a valid
+    64-character prefix followed by anything (`:95-98`), so the strict
+    check uses a new exact test. The database lookup keeps
+    `extractDigest`, so the old checks still judge such a reference by its
+    prefix, as today; only the new check flags it (codex r1 F1).
   - With both enforced, admission needs at least one attestation, all
     passing (the existing non-compliant check), on a digest-pinned image.
 - **D2. Staged rollout with one new setting.** The existing single
@@ -50,7 +54,10 @@ intent: intent/2026-12-23-575-admission-positive-evidence.md
     under `STRICT=audit`, and every check (shadow, non-compliant,
     unpinned, no-evidence) in audit mode. A check that errors is not a
     would-deny (it is already a warning in audit mode and a denial in
-    enforce mode).
+    enforce mode), and neither is a check that denies. Would-denies
+    recorded for earlier images in the same review are kept when a later
+    image denies the Pod, including the enforce-mode early return on a
+    check error (`pkg/admission/admission.go:146-148`) (codex r1 F4).
   - Each would-deny keeps its admission warning (returned to the client as
     today) and adds:
     - one log line,
@@ -67,8 +74,9 @@ intent: intent/2026-12-23-575-admission-positive-evidence.md
   - Per-namespace counts come from the log lines. The docs give a
     `kubectl logs` pipeline and a CloudWatch Logs Insights query.
   - The new-check warnings end with
-    `(would deny with FIDES_ADMISSION_STRICT=enforce)` so `kubectl`
-    users see why.
+    `(would deny with FIDES_ADMISSION_MODE=enforce and FIDES_ADMISSION_STRICT=enforce)`
+    so `kubectl` users see why. It names both settings, so it stays true
+    in audit mode with `STRICT=enforce` (codex r1 F2).
 - **D4. Independent of PR #598 (#570).** Base on `origin/main`. #570
   changes how an artifact gets its trail, not how admission reads it;
   this change only reads the same `artifacts.trail_id` and attestation
@@ -82,10 +90,12 @@ intent: intent/2026-12-23-575-admission-positive-evidence.md
   - `kubernetes/admission-webhook.example.yaml` prerequisites name the
     new variable.
 - **D6. Startup warnings** (smallest option, in the existing
-  `WarnAdmissionConfig`, `pkg/api/server.go:779-791`): log when
-  `FIDES_ADMISSION_STRICT` has an unknown value, and when mode is enforce
-  but strict is not, so an operator sees that the new checks are not yet
-  enforced.
+  `WarnAdmissionConfig`, `pkg/api/server.go:779-791`), three lines:
+  - an unknown `FIDES_ADMISSION_STRICT` value (treated as `audit`);
+  - enforce mode with strict `audit`: the new checks are admitted and
+    logged as would-deny;
+  - strict `off` in either mode: the new checks are neither enforced nor
+    counted, so zero would-deny counts prove nothing (codex r1 F2).
 
 ### Rollout order (documented for operators)
 
@@ -153,5 +163,10 @@ intent: intent/2026-12-23-575-admission-positive-evidence.md
   incremented per would-deny.
 - O5: `bash scripts/check-docs-web-parity.sh` exit 0, plus greps for the
   new headings and the variable name in each file.
-- O6: post-merge, with the owner's OK, run the documented `kubectl logs`
-  query against the deployed server.
+- O6: post-merge, with the owner's OK: confirm the webhook is installed
+  and strict is `audit`, the selector finds the server and the log read
+  succeeds, then send a `kubectl run --dry-run=server` probe with an
+  unpinned image in a gated namespace and see its would-deny under that
+  namespace in the documented query. Empty output is not proof; if the
+  webhook is absent or the probe cannot be observed, O6 stays open
+  (codex r1 F5).
