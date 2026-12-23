@@ -308,13 +308,14 @@ func TestIntegrationStrictAttestationSchemas(t *testing.T) {
 	t.Run("8 stored verdicts stay", func(t *testing.T) {
 		f := strictFixture{f.routeAuthFixture, t}
 		mustExec(t, f.pool, `INSERT INTO controls (org_id, key, name, required_types) VALUES ($1, 'strict-probe', 'Strict probe', ARRAY['probe-type'])`, own)
-		f.setStrict(own, false)
+		serveMutation(t, f.handler, "POST "+attestationSettingsPath, `{"strict_attestation_schemas":false}`, f.sessions[auth.RoleAdmin], http.StatusOK, "")
 		trail := f.trail()
 		f.wantCompliant(f.report(trail, "probe-type", `{"ok":true}`))
 		if passed, _ := gateControls(t, f.routeAuthFixture, trail); !slices.Contains(passed, "strict-probe") {
 			t.Fatalf("before the flip: strict-probe not passed (%v)", passed)
 		}
-		f.setStrict(own, true)
+		// Flip through the production Admin endpoint (codex-diff r1 F2).
+		serveMutation(t, f.handler, "POST "+attestationSettingsPath, `{"strict_attestation_schemas":true}`, f.sessions[auth.RoleAdmin], http.StatusOK, "")
 		var stored bool
 		if err := f.pool.QueryRow(`SELECT bool_and(is_compliant) FROM attestations WHERE trail_id = $1`, trail).Scan(&stored); err != nil || !stored {
 			t.Fatalf("stored verdict changed by the flip: %v, %v", stored, err)
@@ -414,4 +415,53 @@ func TestIntegrationSchemalessReport(t *testing.T) {
 	if _, ok := read()[""]; ok {
 		t.Error("typeless rows are listed although a \"\" type with a rule checks them")
 	}
+}
+
+// With FIDES_RLS_ENABLED=false (the fixture's mode) nothing sets
+// app.current_org. A stored true must still be honoured by a non-superuser,
+// non-BYPASSRLS application role (codex-diff r1 F1): the superuser fixture
+// pool bypasses RLS and cannot show this.
+func TestIntegrationStrictSettingHonouredWithRLSOff(t *testing.T) {
+	f := strictFixture{newRouteAuthFixture(t), t}
+	var schema string
+	if err := f.pool.QueryRow(`SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	user := "fides_strict_app_" + uuid.New().String()[:8]
+	role, quoted := pq.QuoteIdentifier(user), pq.QuoteIdentifier(schema)
+	for _, q := range []string{
+		"CREATE ROLE " + role + " LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'test'",
+		"GRANT USAGE ON SCHEMA " + quoted + ", public TO " + role,
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA " + quoted + " TO " + role,
+		"GRANT USAGE ON ALL SEQUENCES IN SCHEMA " + quoted + " TO " + role,
+	} {
+		mustExec(t, f.pool, q)
+	}
+	t.Cleanup(func() {
+		mustExec(t, f.pool, "DROP OWNED BY "+role)
+		mustExec(t, f.pool, "DROP ROLE "+role)
+	})
+	app, err := sql.Open("postgres", withUserPassword(os.Getenv("FIDES_TEST_DB_DSN"), user, "test")+" search_path="+schema+",public")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.Close() })
+	srv := &Server{DB: app, Sessions: f.server.Sessions, States: auth.NewStateStore(),
+		Secrets: f.server.Secrets, PolicyEngine: f.server.PolicyEngine}
+	appFixture := *f.routeAuthFixture
+	appFixture.server, appFixture.handler, appFixture.pool = srv, srv.Routes(), app
+	g := strictFixture{&appFixture, t}
+
+	// A true row stored outside the request must be honoured, never read as off.
+	f.setStrict(f.own["org"], true)
+	g.wantSchemaMissing(g.report(f.trail(), "release-check", `{"ok":true}`), "release-check")
+
+	// The Admin endpoint writes through the application role, and ingest reads it back.
+	serveMutation(t, g.handler, "POST "+attestationSettingsPath, `{"strict_attestation_schemas":false}`, g.sessions[auth.RoleAdmin], http.StatusOK, `{"strict_attestation_schemas":false}`)
+	g.wantCompliant(g.report(f.trail(), "release-check", `{"ok":true}`))
+	serveMutation(t, g.handler, "POST "+attestationSettingsPath, `{"strict_attestation_schemas":true}`, g.sessions[auth.RoleAdmin], http.StatusOK, `{"strict_attestation_schemas":true}`)
+	if !readStrictSetting(t, g.routeAuthFixture, g.sessions[auth.RoleViewer]) {
+		t.Fatal("application role reads the stored setting as off")
+	}
+	g.wantSchemaMissing(g.report(f.trail(), "release-check", `{"ok":true}`), "release-check")
 }

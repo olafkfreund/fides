@@ -13,6 +13,9 @@ reviewers:
   - codex       # plan review (agent-team on)
   - codex-diff  # diff review (agent-team on)
 files:
+  - pkg/db/schema-rls.sql  # RLS for the settings table via ApplyRLS (codex-diff r1 F1; added under the owner pre-approval)
+  - schema-rls.sql  # copy kept identical
+  - charts/fides/files/schema-rls.sql  # copy kept identical
   - plan/2026-12-23-572-schemaless-types.md
   - pkg/db/migrations/0035_tenant_attestation_settings.sql  # the lead may renumber at merge
   - pkg/api/strict_schemas.go
@@ -495,11 +498,29 @@ Decisions (spec D1–D5):
 
 ## Deviations
 
-- **Step 2 and step 4 tests set the flag by SQL upsert, not through the
-  step 1 endpoint** (`strictFixture.setStrict`). Case 9 needs the other
-  tenant's flag, which the fixture has no Admin session for, and one helper
-  keeps the cases uniform. `TestIntegrationAttestationSettings` proves the
-  endpoint itself, including persistence and tenant scope.
+- **Some step 2 and step 4 cases set the flag by SQL upsert**
+  (`strictFixture.setStrict`): cases 1-7 and 9, and the report test. Case 9
+  needs the other tenant's flag, and the fixture has no Admin session for
+  that tenant. Case 8, which proves O5, flips the setting through the own
+  tenant's Admin `POST` (codex-diff r1 F2). `TestIntegrationAttestationSettings`
+  proves the endpoint itself, including persistence and tenant scope.
+- **The table's RLS moved from migration 0035 into `schema-rls.sql`**
+  (codex-diff r1 F1). Step 1 copied 0032's forced RLS. But 0032's handlers
+  set `app.current_org` themselves, and with `FIDES_RLS_ENABLED=false`
+  nothing sets it for this table. A non-superuser application role then got
+  a 500 on the Admin `POST`, and ingest read a stored `true` as off (fail
+  open).
+  - The table now follows its `tenant_*` siblings, such as
+    `tenant_slack_settings`. It has no RLS of its own; `ApplyRLS` adds the
+    `tenant_isolation` policy when RLS is enabled.
+  - The migration keeps only the table and the conditional `fides_app`
+    grant.
+  - Files outside `files:`: `pkg/db/schema-rls.sql`, `schema-rls.sql` and
+    `charts/fides/files/schema-rls.sql`, which stay byte-identical with
+    one line added to each.
+  - New test: `TestIntegrationStrictSettingHonouredWithRLSOff`.
+  - The read already fails closed: only `sql.ErrNoRows` means off, and any
+    other error is a 500 that records nothing.
 
 ## Evidence
 
@@ -523,6 +544,9 @@ Decisions (spec D1–D5):
 - 6: `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` (FIDES_TEST_DB_DSN unset) → rc 0, 32 packages ok
 - 6: `go test -p 1 -count=1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (keyword DSN, postgres:15-alpine :55472) → rc 0, all 5 packages ok, 62 top-level PASS, 0 FAIL, 0 SKIP
 - 6: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high -quiet ./...` → rc 0, no issues
+- deviation red: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictSettingHonouredWithRLSOff$' -count=1 -v -timeout 30m` (forced-RLS 0035, fresh postgres:15-alpine :55472) → FAIL: with a stored true, ingest stored `{compliant:true reasons:[]}` (fail open); in the first version, the Admin POST through the application role got `500 internal server error`
+- deviation: `go test -p 1 ./pkg/api/ ./pkg/db/ -run '^(TestIntegrationStrictSettingHonouredWithRLSOff|TestIntegrationStrictAttestationSchemas|TestIntegrationAttestationSettings|TestIntegrationAttestationSettingsRLS|TestIntegrationSchemalessReport|TestEveryOrgScopedTableHasAnRLSPolicyIntegration|TestMutationAuthorizationIntegration|TestDocumentedMutationRolesIntegration)$' -count=1 -v -timeout 30m` (after the fix) → all 8 PASS; RLS coverage "40 of 43 org-scoped tables have a policy, 0 in the known backlog"; `cmp` of the three schema-rls.sql copies → identical
+- deviation: after the codex-diff r1 fixes, `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` → rc 0, 32 packages ok; `go test -p 1 -count=1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (fresh postgres:15-alpine :55472) → rc 0, all 5 packages ok, 63 top-level PASS, 0 FAIL, 0 SKIP; gosec (go1.26.0, -severity medium -confidence high) → rc 0, no issues
 - O1: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` → PASS subtests 2, 3, 4a
 - O2: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` → PASS subtest 1
 - O3: `go test -p 1 ./pkg/api/ -run '^TestIntegrationSchemalessReport$' -count=1 -v -timeout 30m` → PASS
@@ -539,3 +563,6 @@ Decisions (spec D1–D5):
 - codex r1 F5 the gate assertion could stay "hold" throughout => fixed (plan case 8: an unwaived strict-probe control is in passed before and after the flip and in failed after a new report; asserts on the control lists, not recommendation)
 - codex r1 F6 UPGRADING omitted rolling-upgrade and rollback effects => fixed (plan step 5 and Rollback: enable after every replica upgrades; clear the setting before rolling back)
 - codex r1 F7 stale branch references, the wrong UPGRADING insertion point, and the CLI help was missing => fixed (plan: rebased base noted, ingest :212-217, swagger :1051 and :3515, the section goes above `## Reserved attestation types`, cmd/cli/main.go:171 added to step 4 and files:)
+- codex-diff r1: 2 findings
+- codex-diff r1 F1 [blocker] with FIDES_RLS_ENABLED=false, forced RLS on tenant_attestation_settings made the Admin POST fail and hid a stored true from ingest, which then read it as off (fail open) => fixed (pkg/db/migrations/0035_tenant_attestation_settings.sql, pkg/db/schema-rls.sql, schema-rls.sql, charts/fides/files/schema-rls.sql: RLS comes from schema-rls.sql as for the tenant_* siblings; red then green in TestIntegrationStrictSettingHonouredWithRLSOff, pkg/api/strict_schemas_integration_test.go)
+- codex-diff r1 F2 case 8 flipped the setting by SQL, so it did not prove O5 through the Admin endpoint => fixed (pkg/api/strict_schemas_integration_test.go: case 8 flips through the own tenant's Admin POST; Deviations updated)
