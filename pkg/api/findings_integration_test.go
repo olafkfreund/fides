@@ -66,6 +66,7 @@ func TestIntegrationFindingsBackfill(t *testing.T) {
 	for _, q := range []string{
 		"GRANT USAGE, CREATE ON SCHEMA " + qs + " TO " + role,
 		"GRANT SELECT ON organizations, artifacts, attestations TO " + role,
+		"GRANT SELECT, INSERT ON vuln_match_orgs TO " + role, // the 0043 register trigger
 		"ALTER TABLE artifact_vulnerabilities OWNER TO " + role,
 		"ALTER TABLE vulnerability_findings OWNER TO " + role,
 	} {

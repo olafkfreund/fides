@@ -52,8 +52,12 @@ func TestSignedAuditPackIntegration(t *testing.T) {
 	mustExec(t, f.pool, `INSERT INTO artifacts (sha256,org_id,trail_id,name,type) VALUES
 		($1,$2,$3,'audited-file','file'), ($4,$5,$3,'foreign-file','file'), ($6,$2,NULL,'referenced-file','file')`,
 		artifact, org, trail, f.other["sha"], f.other["org"], referenced)
+	// The foreign row is pre-#571 data: the append-only trigger now refuses an
+	// approval whose trail is in another organization, but older rows can be.
+	mustExec(t, f.pool, `ALTER TABLE trail_approvals DISABLE TRIGGER trail_approvals_append_only`)
 	mustExec(t, f.pool, `INSERT INTO trail_approvals (org_id,trail_id,approved_by,approver_kind) VALUES
 		($1,$2,'audit@example.invalid','session'), ($3,$2,'foreign@example.invalid','session')`, org, trail, f.other["org"])
+	mustExec(t, f.pool, `ALTER TABLE trail_approvals ENABLE TRIGGER trail_approvals_append_only`)
 	policyID := uuid.New()
 	mustExec(t, f.pool, `INSERT INTO attestation_types (id,org_id,name,schema,jq_rules)
 		VALUES ($1,$2,'audit-policy','{"type":"object"}',ARRAY['.ok == true'])`, policyID, org)
@@ -221,6 +225,52 @@ func TestSignedAuditPackIntegration(t *testing.T) {
 	if !bytes.Contains(readAuditFixtureMember(t, zr, "artifacts.json"), []byte("referenced-file")) {
 		t.Fatal("same-tenant artifact referenced by an attestation was missing")
 	}
+
+	// #571: a real approval POST is exported with its chain and verifies offline.
+	t.Run("approval chain", func(t *testing.T) {
+		chainTrail := uuid.New()
+		mustExec(t, f.pool, `INSERT INTO trails (id, flow_id, name) VALUES ($1, $2, $3)`, chainTrail, f.own["flow"], "approval-chain-pack")
+		mustExec(t, f.pool, `INSERT INTO artifacts (sha256, org_id, trail_id, name, type) VALUES ($1, $2, $3, 'x', 'docker')`,
+			fmt.Sprintf("%064x", 0x571571), org, chainTrail)
+		orgID := uuid.MustParse(org)
+		for _, step := range []struct{ who, action string }{{"alice", "approve"}, {"bob", "approve"}, {"bob", "revoke"}} {
+			p := &auth.Principal{OrgID: orgID, Kind: "session", Role: auth.RoleWriter, Email: step.who + "@example.invalid"}
+			if rec := invokeRecordApproval(t, f.server, p, chainTrail, map[string]any{"action": step.action}); rec.Code != http.StatusCreated {
+				t.Fatalf("%s %s = %d %s", step.who, step.action, rec.Code, rec.Body.String())
+			}
+		}
+		rec := serveMutation(t, f.handler, "GET /api/v1/trails/"+chainTrail.String()+"/signed-audit-pack", "", auditor, http.StatusOK, "")
+		sig, err := base64.StdEncoding.DecodeString(rec.Header().Get(auditpack.SignatureHeader))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pack := rec.Body.Bytes()
+		got, err := auditpack.Verify(bytes.NewReader(pack), sig, trust)
+		if err != nil || got.LegacyApprovals != 0 {
+			t.Fatalf("approval chain pack: legacy=%d err=%v", got.LegacyApprovals, err)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(pack), int64(len(pack)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		approvalsFile, err := zr.Open("approvals.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer approvalsFile.Close()
+		var exported []map[string]any
+		if err := json.NewDecoder(approvalsFile).Decode(&exported); err != nil {
+			t.Fatal(err)
+		}
+		if len(exported) != 3 || exported[2]["action"] != "revoke" || exported[2]["approved_by"] != "bob@example.invalid" {
+			t.Fatalf("approvals.json = %v", exported)
+		}
+		for _, row := range exported {
+			if row["artifact_digests"] == nil || row["entry_hash"] == nil {
+				t.Fatalf("exported row lacks chain fields: %v", row)
+			}
+		}
+	})
 
 	t.Run("key rotation", func(t *testing.T) {
 		rotated := writeAuditFixtureKey(t, keyPath)
