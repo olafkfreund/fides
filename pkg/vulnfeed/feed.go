@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"fides/internal/outbound"
@@ -241,7 +242,12 @@ func replaceFeed(ctx context.Context, db *sql.DB, feed, revision, table string, 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM `+pq.QuoteIdentifier(table)); err != nil { // #nosec G202 -- table is a package constant (kev_entries or epss_scores), quoted
 		return 0, err
 	}
-	stmt, err := tx.PrepareContext(ctx, pq.CopyIn(table, cols...))
+	quoted := make([]string, len(cols))
+	for i, c := range cols {
+		quoted[i] = pq.QuoteIdentifier(c)
+	}
+	copySQL := "COPY " + pq.QuoteIdentifier(table) + " (" + strings.Join(quoted, ", ") + ") FROM STDIN" // #nosec G202 -- table and columns are package constants, quoted
+	stmt, err := tx.PrepareContext(ctx, copySQL) //nolint:sqlclosecheck // closed on every path below and the last Close reports the COPY error
 	if err != nil {
 		return 0, err
 	}

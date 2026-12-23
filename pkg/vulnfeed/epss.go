@@ -58,7 +58,7 @@ func openEPSS(r io.Reader) (*epssStream, error) {
 	}
 	s := &epssStream{gz: gz, br: bufio.NewReaderSize(newCapReader(gz, epssMax), maxEPSSLine)}
 	if err := s.readMeta(); err != nil {
-		gz.Close()
+		_ = gz.Close()
 		return nil, err
 	}
 	return s, nil
@@ -169,7 +169,7 @@ func ImportEPSS(ctx context.Context, db *sql.DB, open Opener) (string, int, erro
 	if err != nil {
 		return "", 0, err
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	n, err := replaceFeed(ctx, db, "epss", s.revision, "epss_scores",
 		[]string{"cve_id", "score", "percentile", "score_date"},
 		func(copyRow func(...any) error) (int, error) {
