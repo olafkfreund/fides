@@ -123,10 +123,11 @@ Two AWS cases where that happens, both outside Fides' control:
 | `fides flag list [--limit N]` | List recent feature-flag changes (flag_key, env, state, actor, compliant) for auditors |
 | `fides policy create --name --rules-file \| delete --id \| generate --framework --description` | Global policies: create, delete, and AI-draft rules (via the LLM) |
 | `fides policy add\|list\|check --env <id> [--name --require t1,t2 --if-tag --if-value --trail]` | Environment policies (`check` exits 2 on non-compliance) |
-| `fides env create --name <n> [--type k8s\|docker\|ecs\|lambda\|server] [--description <d>]` | Register an environment. Upserts on name, and re-registering un-archives it |
+| `fides env create --name <n> [--type k8s\|docker\|ecs\|lambda\|server] [--description <d>] [--tier production\|staging\|dev]` | Register an environment. Upserts on name, and re-registering un-archives it |
 | `fides env list` | List live environments (archived ones are hidden) |
 | `fides env archive --env <id>` | Retire an environment from the compliance picture. It leaves the control-coverage denominator, the OSCAL report, the `--all-environments` target list and the default listing — but keeps its snapshots, policies and allow-lists, and still resolves by id. Coverage divides by the number of live environments, so a CI suite that creates one per run and deletes none drags every control's coverage down for reasons that have nothing to do with compliance |
 | `fides env unarchive --env <id>` | Put it back |
+| `fides env set-tier --env <id> --tier production\|staging\|dev` | Set an environment's lifecycle tier (Admin). Fides never infers it from the runtime type. Re-registering with `env create` and no `--tier` keeps the stored tier |
 | `fides env diff --env <id> [--from <snap> --to <snap>]` | Diff two snapshots |
 | `fides env diff --env <id> --reevaluate-change CHGxxxx [--from --to]` | Post-approval drift re-evaluation: diffs snapshots and, if drift is detected, escalates the ServiceNow change's risk + posts a work note (exits 2 on drift) |
 | `fides env verify --env <id> --server <mcp-name> [--tool get_pods] --rule <jq> [--rule …] [--rules-file <f>]` | Ask the runtime MCP sensor about the live environment and gate on jq rules (exits 2 if non-compliant). `--rule` is repeatable |
