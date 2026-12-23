@@ -351,24 +351,29 @@ func handlePolicy(config CLIConfig, args []string) {
 	}
 }
 
-// fides approve --trail <id> [--reason r] [--role approver|deployer] — record a
-// segregation-of-duties approval. Each approve call refreshes the trail's
+// fides approve --trail <id> [--reason r] [--role approver|deployer] [--revoke] —
+// record (or withdraw) a segregation-of-duties approval. Each approve call refreshes the trail's
 // segregation-of-duties attestation (committer != approver != deployer).
 func handleApprove(config CLIConfig, args []string) {
 	cmd := flag.NewFlagSet("approve", flag.ExitOnError)
 	trail := cmd.String("trail", "", "trail UUID")
 	reason := cmd.String("reason", "", "approval reason")
 	role := cmd.String("role", "approver", "segregation-of-duties role this approval represents: approver | deployer")
+	revoke := cmd.Bool("revoke", false, "withdraw your approval on the trail")
 	cmd.Parse(args)
 	if *trail == "" {
-		fmt.Println("Usage: fides approve --trail <id> [--reason <r>] [--role approver|deployer]")
+		fmt.Println("Usage: fides approve --trail <id> [--reason <r>] [--role approver|deployer] [--revoke]")
 		os.Exit(1)
 	}
 	if *role != "approver" && *role != "deployer" {
 		fmt.Println("Error: --role must be 'approver' or 'deployer'")
 		os.Exit(1)
 	}
-	post(config, "/api/v1/trails/"+*trail+"/approvals", map[string]any{"reason": *reason, "role": *role}, "Approval recorded")
+	body, done := map[string]any{"reason": *reason, "role": *role}, "Approval recorded"
+	if *revoke {
+		body["action"], done = "revoke", "Approval revoked"
+	}
+	post(config, "/api/v1/trails/"+*trail+"/approvals", body, done)
 }
 
 // handleTraining: fides training <record|list> — security-training audit evidence.

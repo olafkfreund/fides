@@ -253,6 +253,26 @@ that already succeeded when another target failed in the same attempt.
 Receivers can deduplicate per destination using the stable delivery or event
 identifier.
 
+### Exposure events
+
+With `FIDES_EXPOSURE_MATCH_ENABLED=true` and the vulnerability feeds on, a job
+matches each tenant's SBOM components against the local OSV data and, together
+with scanner findings and VEX statements, tracks which vulnerable packages are
+running: one episode per environment, service, vulnerability and package. It
+queues an event only when an episode changes:
+
+| Event | When |
+|---|---|
+| `exposure.opened` | A vulnerable package starts running |
+| `exposure.kev_listed` | A running one is in the CISA KEV catalog (once per episode) |
+| `exposure.closed` | It stops running, or is no longer found vulnerable |
+
+The payload holds `exposure_id`, `environment_id`, `environment` (its name),
+`tier` (`production`, `staging`, `dev` or empty), `service`, `vuln_id`,
+`package`, `artifact_sha256`, `kev`, `at` (when the transition happened),
+`opened_at` and, on close, `closed_at`. An episode is not closed while its service runs an artifact Fides
+cannot judge (no digest, or neither an SBOM nor findings).
+
 ## 13. Other integration config (CLI)
 
 ```bash
@@ -373,7 +393,8 @@ fides approve --trail <trail-id> --role deployer --reason "prod deploy"
   one human approval; a missing sign-off raises the risk score.
 - **On-behalf-of approval delegation**: `POST /api/v1/trails/{id}/approvals` accepts
   an optional `on_behalf_of` (human email) so a shared service token — e.g. the SARC
-  portal — can record a real human approval that counts toward four-eyes. Default-deny:
+  portal — can record a real human approval that counts toward four-eyes (unless
+  `FIDES_REQUIRE_HUMAN_APPROVAL=true`, which never counts a delegated approval). Default-deny:
   honored only when `FIDES_DELEGATED_APPROVAL_ENABLED=true`, the caller is an Admin
   service token, and `on_behalf_of` is a valid email matching a known org user. When
   honored the approval is recorded with `approver_kind=session` and the delegating

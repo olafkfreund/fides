@@ -31,6 +31,9 @@ type Trust struct {
 type Result struct {
 	Manifest   Manifest
 	Incomplete []string
+	// LegacyApprovals counts approvals recorded before the approval chain
+	// (#571); they cannot be hash-verified but do not make a pack incomplete.
+	LegacyApprovals int
 }
 
 // Verify authenticates the exact ZIP bytes, then verifies every member and

@@ -276,6 +276,13 @@ func TestIntegrationApprovalEnqueuesTrailChanged(t *testing.T) {
 		t.Fatalf("approval trail.changed events = %d, want 1", n)
 	}
 
+	// A withdrawal refreshes the gate too (#571).
+	serveMutation(t, g.handler, "POST /api/v1/trails/"+trail+"/approvals", `{"action":"revoke"}`, writer, 201, "")
+	if n := countRows(t, g.pool, `SELECT count(*) FROM integration_events
+		WHERE event_type = 'trail.changed' AND payload->>'trail_id' = $1 AND payload->>'cause' = 'approval'`, trail); n != 2 {
+		t.Fatalf("trail.changed events after withdrawal = %d, want 2", n)
+	}
+
 	// A failed enqueue must take the approval down with it.
 	mustExec(t, g.pool, `ALTER TABLE integration_events ADD CONSTRAINT fixture_fail_trail_changed
 		CHECK (event_type <> 'trail.changed') NOT VALID`) // existing rows stay

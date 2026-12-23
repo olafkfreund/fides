@@ -146,6 +146,9 @@ func signerFixtures(t *testing.T, dir string) (provider, cosign, policyPath stri
 
 const fixtureTrail = "308aa429-6598-4d3b-92a8-11e640eb2e61"
 
+// fixtureApprovals is the approvals.json member; TestVerifyPackApprovalChain swaps it.
+var fixtureApprovals = "[]"
+
 func makeAuditFixture(t *testing.T, key ed25519.PrivateKey, provider, cosign string, token func(string) []byte, modify func(*auditpack.Manifest, *[]auditpack.Anchor)) ([]byte, []byte) {
 	t.Helper()
 	content := "attachment with exact bytes\x00\n"
@@ -187,7 +190,7 @@ func makeAuditFixture(t *testing.T, key ed25519.PrivateKey, provider, cosign str
 		{"trail.json", auditJSON(t, map[string]string{"id": fixtureTrail})},
 		{"chain.json", auditJSON(t, records)},
 		{"anchors.json", auditJSON(t, anchors)},
-		{"approvals.json", []byte("[]")},
+		{"approvals.json", []byte(fixtureApprovals)},
 		{"artifacts.json", auditJSON(t, []map[string]string{{"sha256": providerArtifact}, {"sha256": cosignArtifact}})},
 		{attachment.Member, []byte(content)},
 	} {
@@ -326,4 +329,51 @@ func TestDownloadSignedAuditPublishesPair(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The approval chain (#571) is verified offline: legacy rows are reported, a
+// changed chained row is a violation.
+func TestVerifyPackApprovalChain(t *testing.T) {
+	dir := t.TempDir()
+	key, pub := archiveKeyFixture(t, dir, "archive.pem")
+	roots, token := timestampFixture(t, dir)
+	provider, cosign, policy := signerFixtures(t, dir)
+	opts := []string{"--archive-key", pub, "--tsa-roots", roots, "--signer-policy", policy}
+	base := time.Date(2026, 12, 23, 10, 0, 0, 123456000, time.UTC)
+	chained := func(by, reason string, at time.Time, prev string) (ledger.Approval, map[string]any) {
+		a := ledger.Approval{TrailID: fixtureTrail, ApprovedBy: by, ApproverKind: "session", Role: "approver",
+			Action: "approve", Reason: reason, ArtifactDigests: []string{strings.Repeat("b", 64)}, CreatedAt: at, PrevHash: prev}
+		a.EntryHash = ledger.ApprovalHash(a)
+		return a, map[string]any{"trail_id": fixtureTrail, "approved_by": by, "approver_kind": "session", "role": "approver",
+			"action": "approve", "reason": reason, "delegated_by": nil, "artifact_digests": a.ArtifactDigests,
+			"created_at": at.Format("2006-01-02T15:04:05.999999-07:00"), "prev_hash": prev, "entry_hash": a.EntryHash}
+	}
+	legacy := map[string]any{"trail_id": fixtureTrail, "approved_by": "old@example.test", "approver_kind": "session",
+		"role": "approver", "reason": nil, "created_at": "2026-11-01T09:00:00+00:00"}
+	first, row1 := chained("alice@example.test", "ok", base, "")
+	_, row2 := chained("bob@example.test", "lgtm", base.Add(time.Second), first.EntryHash)
+	run := func(rows []map[string]any, want int, message string) {
+		t.Helper()
+		data, err := json.Marshal(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixtureApprovals = string(data)
+		defer func() { fixtureApprovals = "[]" }()
+		zip, sig := makeAuditFixture(t, key, provider, cosign, token, nil)
+		pdir := t.TempDir()
+		path := auditFile(t, pdir, "pack.zip", zip)
+		auditFile(t, pdir, "pack.zip.sig", sig)
+		var out bytes.Buffer
+		if code := runVerifyPack(&out, append([]string{path}, opts...)); code != want || !strings.Contains(out.String(), message) {
+			t.Fatalf("got exit %d, expected %d and %q in %s", code, want, message, out.String())
+		}
+	}
+	run([]map[string]any{legacy, row1, row2}, 0, "1 approvals predate the approval chain")
+	tampered := map[string]any{}
+	for k, v := range row2 {
+		tampered[k] = v
+	}
+	tampered["reason"] = "changed after the fact"
+	run([]map[string]any{legacy, row1, tampered}, 2, "invalid approval chain")
 }

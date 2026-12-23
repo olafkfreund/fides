@@ -41,6 +41,32 @@ type CRADeadline struct {
 	DueAt    time.Time `json:"due_at"`
 }
 
+// Exposure events (#585): a vulnerable package started running, was listed in
+// KEV while running, or stopped running.
+const (
+	ExposureOpened    = "exposure.opened"
+	ExposureKEVListed = "exposure.kev_listed"
+	ExposureClosed    = "exposure.closed"
+)
+
+// Exposure is the payload of the three exposure events. Tier is "production",
+// "staging", "dev" or "" when the environment has none.
+// Field names follow issue #585, which #593 and #595 build on.
+type Exposure struct {
+	ExposureID      uuid.UUID  `json:"exposure_id"`
+	EnvironmentID   uuid.UUID  `json:"environment_id"`
+	EnvironmentName string     `json:"environment"` // name, so sinks need no DB lookup
+	Tier            string     `json:"tier"`
+	ServiceName     string     `json:"service"`
+	VulnID          string     `json:"vuln_id"`
+	PackageName     string     `json:"package"`
+	ArtifactSHA256  string     `json:"artifact_sha256"`
+	KEV             bool       `json:"kev"`
+	At              time.Time  `json:"at"` // when this transition happened
+	OpenedAt        time.Time  `json:"opened_at"`
+	ClosedAt        *time.Time `json:"closed_at,omitempty"`
+}
+
 // Event is one outbox record.
 type Event struct {
 	ID         uuid.UUID

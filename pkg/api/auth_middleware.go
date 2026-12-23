@@ -119,6 +119,8 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 					return
 				}
 				principal := s.resolvePortalPrincipal(r.Context(), orgID, username)
+				// A per-request shared credential, not a login: never a human approval (#571).
+				principal.Kind = "basic"
 				s.serveAuthenticated(w, r, principal, next)
 				return
 			}
