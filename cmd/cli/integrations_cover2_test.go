@@ -220,6 +220,14 @@ func TestHandleApprove(t *testing.T) {
 	if got.body["role"] != "deployer" {
 		t.Errorf("role = %v, want deployer", got.body["role"])
 	}
+	if _, ok := got.body["action"]; ok {
+		t.Errorf("a plain approve sent action %v", got.body["action"])
+	}
+	srv, got = recordingServer(t, `{}`)
+	handleApprove(cfg(srv), []string{"--trail", "t1", "--revoke"})
+	if got.path != "/api/v1/trails/t1/approvals" || got.body["action"] != "revoke" {
+		t.Errorf("--revoke sent path %q body %v", got.path, got.body)
+	}
 }
 
 // Audit downloads the trail's package to disk; the default filename encodes

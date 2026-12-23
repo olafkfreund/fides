@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"fides/pkg/cosignverify"
 	"fides/pkg/ledger"
@@ -103,6 +104,9 @@ func (r *Result) verifyEvidence(files map[string]*zip.File, trust Trust) error {
 	}
 	if coverage.UnhashedCount > 0 || coverage.LegacyCount > 0 {
 		r.Incomplete = append(r.Incomplete, fmt.Sprintf("ledger has %d unhashed and %d legacy attestations", coverage.UnhashedCount, coverage.LegacyCount))
+	}
+	if err := r.verifyApprovals(approvals, trail.ID); err != nil {
+		return err
 	}
 
 	committed := make(map[string]Attachment)
@@ -332,4 +336,56 @@ func verifyTimestamp(anchor Anchor, roots *x509.CertPool) error {
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
 	})
 	return err
+}
+
+// approvalRow is one approvals.json row (to_jsonb of trail_approvals). Legacy
+// rows lack the chain columns or carry NULLs.
+type approvalRow struct {
+	TrailID         string    `json:"trail_id"`
+	ApprovedBy      string    `json:"approved_by"`
+	ApproverKind    string    `json:"approver_kind"`
+	Role            *string   `json:"role"`
+	Action          *string   `json:"action"`
+	Reason          *string   `json:"reason"`
+	DelegatedBy     *string   `json:"delegated_by"`
+	ArtifactDigests []string  `json:"artifact_digests"`
+	CreatedAt       time.Time `json:"created_at"`
+	PrevHash        *string   `json:"prev_hash"`
+	EntryHash       *string   `json:"entry_hash"`
+}
+
+// verifyApprovals checks the approval hash chain (#571) offline.
+func (r *Result) verifyApprovals(raw []map[string]json.RawMessage, trailID string) error {
+	str := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	entries := make([]ledger.Approval, 0, len(raw))
+	for i, fields := range raw {
+		data, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		var row approvalRow
+		if err := json.Unmarshal(data, &row); err != nil {
+			return fmt.Errorf("invalid approval chain: approval %d: %w", i, err)
+		}
+		if row.TrailID != trailID {
+			return fmt.Errorf("invalid approval chain: approval %d belongs to another trail", i)
+		}
+		entries = append(entries, ledger.Approval{
+			TrailID: row.TrailID, ApprovedBy: row.ApprovedBy, ApproverKind: row.ApproverKind, Role: str(row.Role),
+			Action: str(row.Action), Reason: str(row.Reason), DelegatedBy: str(row.DelegatedBy),
+			ArtifactDigests: row.ArtifactDigests, CreatedAt: row.CreatedAt,
+			PrevHash: str(row.PrevHash), EntryHash: str(row.EntryHash), Legacy: row.EntryHash == nil,
+		})
+	}
+	legacy, err := ledger.VerifyApprovals(entries)
+	if err != nil {
+		return fmt.Errorf("invalid approval chain: %w", err)
+	}
+	r.LegacyApprovals = legacy
+	return nil
 }

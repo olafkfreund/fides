@@ -269,8 +269,62 @@ attestation_id IS NULL`.
 
 ## Deviations
 
+- **D9 payload not checked against the issue.** `events.Exposure` is "as in
+  the issue", but the struct is not in the repo and the run allowed no GitHub
+  access. Fields were derived from `exposure_state` and D9: `environment_id`,
+  `environment_name`, `tier`, `service_name`, `vuln_id`, `package_name`,
+  `artifact_sha256`, `kev`, `opened_at`, `closed_at` (omitted until closed).
+  Compare with the issue before merge.
+- **D2: `vuln_match_org_insert` also accepts an unset tenant scope.** With the
+  plan's copy of 0033 (scoped insert only), the register trigger rejects every
+  unscoped SBOM or finding write, which is how a `FIDES_RLS_ENABLED=false`
+  deployment on a non-superuser role writes. A scoped session is still confined
+  to its own org. Added `TestIntegrationExposureRegistryScope`.
+- **Outside `files:`: `pkg/api/findings_integration_test.go`** (one line).
+  `TestIntegrationFindingsBackfill` reruns 0041 as a limited owner role; the
+  0043 trigger needs that role to hold SELECT, INSERT on `vuln_match_orgs`.
+  The same applies to any runtime role with hand-written grants (`fides_app` is
+  granted by the migration).
+- Step 5: `vexSuppressesFinding` is on the branch, so the filter is wired and
+  `TestIntegrationExposureVEX` is written. No VEX wiring is owed.
+- D9 (manager, after implementation): payload JSON names aligned with issue #585, which #593 and #595 build on: `exposure_id`, `environment`, `service`, `package` and `at` added or renamed; `opened_at`/`closed_at` kept as extras. Integration test asserts `exposure_id` and `at`.
+
 ## Evidence
+
+- 1 red: `go test -p 1 ./pkg/db/ -count=1` (no RLS list change) -> FAIL
+  `TestEveryOrgScopedTableHasAnRLSPolicyIntegration`: `exposure_state` has no
+  RLS policy.
+- 1: same with `-v` -> ok, 43 of 46 org-scoped tables have a policy.
+- 2 red: `go test -p 1 ./pkg/api/ -run Exposure -count=1 -v` (stubs) -> FAIL on
+  assertions; passing as expected: `UnevaluatedHolds`,
+  `StoppedArtifactNoEvent` and the env cases that expect the job off.
+- 3: `go test -p 1 ./pkg/api/ -run 'IntegrationExposure(Findings|Unsupported)'`
+  -> ok (`Lock` needs step 4).
+- 3 red (guard proof): `attestation_id IS NULL` removed -> `Findings` FAIL,
+  `osv resolved scan`, want `osv open scan`; restored.
+- 4: `go test -p 1 ./pkg/api/ -run IntegrationExposure -count=1 -v` -> all pass
+  but `ScannerOnlyOrg` (needs the sweep, step 6).
+- 4 red (guard proofs): `held` removed -> `UnevaluatedHolds` FAIL (row closed);
+  latest-snapshot join replaced by all snapshots -> `StoppedArtifactNoEvent`
+  FAIL (row opened); both restored -> ok.
+- 5 red: `-run IntegrationExposureVEX` before the filter -> FAIL, row open
+  despite `not_affected`.
+- 5: `-run IntegrationExposure` -> `VEX` passes.
+- 6: `go build ./...` ok; `go test -p 1 ./pkg/api/ -run Exposure -count=1 -v`
+  -> all pass, including `ScannerOnlyOrg` (red at step 2).
+- 7: `bash scripts/check-docs-web-parity.sh` -> ok;
+  `markdownlint-cli2` on 6 files -> 0 errors.
+- 8 red: `go test -p 1 -count=1 ./...` -> FAIL
+  `TestIntegrationFindingsBackfill`: permission denied for `vuln_match_orgs`.
+- 8 red: `-run IntegrationExposureRegistry` before the policy change -> FAIL,
+  unscoped register violates row-level security.
+- 8 (fresh database): `go build ./...` ok; `go vet ./...` ok;
+  `go test -p 1 -count=1 ./...` ok (33 packages);
+  `go test -p 1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/
+  ./pkg/vulnfeed/ -run 'Integration|EndToEnd' -timeout 30m -v` ok, 0 skips;
+  gosec v2.28.0 -> 0 issues; golangci-lint v2.12.2 -> 0 issues.
 
 ## Review triage
 
 - codex r1: not obtained (quota_exhausted, run refused; run_id af5ebf2d-c1d7-40d3-a221-0a9ef7ac6afb)
+- codex-diff r1: not obtained (quota_exhausted, run refused; run_id ef6d37a6-ca69-4435-a96e-219f780f7a7c)

@@ -265,9 +265,16 @@ func main() {
 	// Public vulnerability feeds (KEV, EPSS, and the OSV dumps named in
 	// FIDES_VULN_FEED_ECOSYSTEMS): off unless FIDES_VULN_FEEDS is download or
 	// import; independent of FIDES_EVENTS_ENABLED. Stops with ctx.
-	if open, every, ok := vulnfeed.FromEnv(); ok {
+	open, every, feedsOn := vulnfeed.FromEnv()
+	if feedsOn {
 		importers := append([]vulnfeed.Importer{vulnfeed.KEV, vulnfeed.EPSS}, vulnfeed.OSVImporters()...)
 		go vulnfeed.Run(ctx, db, open, every, importers...)
+	}
+	// Exposure matching over that data: off unless FIDES_EXPOSURE_MATCH_ENABLED
+	// is true. Stops with ctx.
+	if interval, on := api.ExposureMatchingFromEnv(feedsOn); on {
+		go api.RunExposureMatching(ctx, db, interval, time.Now)
+		log.Printf("Exposure matching enabled (every %s)", interval)
 	}
 
 	<-ctx.Done()
