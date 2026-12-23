@@ -234,6 +234,13 @@ rolls back the corresponding ingest write. Events from artifact reports,
 environment and flag changes, fetched attestations, segregation of duties,
 and ServiceNow handlers retain their existing enqueue behavior.
 
+Every attestation, whichever handler records it, every recorded approval and
+every trail created with a commit also commits a `trail.changed` event with its
+write (payload: the trail id and `cause`, `attestation`, `approval` or
+`trail`; no identity). It drives the `fides/gate`
+commit status and reaches catch-all webhooks and the SIEM forwarders like any
+other event.
+
 The dispatcher records and retries each configured sink independently until
 it succeeds or reaches its attempt limit. When an event is first scheduled,
 the registered sink names are fixed for that event. A dispatcher with no
@@ -383,6 +390,14 @@ fides approve --trail <trail-id> --role deployer --reason "prod deploy"
 - **Git providers**: commit-status checks and signed inbound push webhooks for
   **GitHub, GitLab, Bitbucket, and Azure DevOps**
   (`fides git-provider config --provider <github|gitlab|bitbucket|azure-devops> ...`).
+  Two statuses are posted on a trail's commit: `fides/compliance` (the result
+  of the latest attestation event, kept for existing branch protection rules)
+  and `fides/gate`, the change-gate verdict of the commit. `fides/gate` passes
+  only when the newest trail of every flow that recorded the same repository
+  and commit passes the change gate (controls, evidence, waivers, a human
+  approval). Require `fides/gate` in branch protection;
+  `FIDES_GITSTATUS_GATE=false` turns it off. Connect a repository to one
+  Fides tenant only: each tenant posts its own verdict and the last post wins.
 - **Git attestation downloads** use the configured GitHub or GitLab API origin
   for authenticated requests, including redirects. The scheme, hostname, and
   effective port must match, and the configured API may be private. Signed

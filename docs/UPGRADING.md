@@ -7,6 +7,41 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Gate verdict commit status
+
+- **A second commit status, `fides/gate`.** With a git provider configured and
+  `FIDES_EVENTS_ENABLED=true`, Fides now also posts `fides/gate` on each
+  trail's commit. It is the change-gate verdict of the commit: it passes only
+  when the newest trail of every flow that recorded the same repository and
+  commit passes the change gate (every active control met by compliant
+  evidence or waived, and a human approval). Otherwise it fails, and its
+  description names the failed controls, the controls missing evidence and
+  the trails without a human approval.
+- **`fides/compliance` is unchanged, and will be retired.** It still reports
+  the result of the latest attestation event, which is not the trail's
+  verdict: a passing attestation after a failing one turns it green. A later
+  release retires it. Move branch protection and merge rules to require
+  `fides/gate` once one of your commits shows it.
+- **Every flow on the commit counts.** A pipeline that records the same
+  commit but should not gate merges (a nightly scan, say) must not set
+  `git_commit` on its trails, or must pass the gate. A re-run of a flow
+  replaces that flow's earlier trail for the commit.
+- **One tenant per repository.** Each Fides tenant computes `fides/gate` from
+  its own trails and posts it with its own provider token, and the provider
+  keeps whichever post came last. Connect a repository to one tenant only:
+  two tenants posting to the same repository and commit overwrite each
+  other's verdict.
+- **Refresh.** The status is recomputed on every attestation, every recorded
+  approval and every new trail with a commit on any of the commit's trails. Creating a waiver or
+  editing a control refreshes it only on the next attestation or approval.
+- **New `trail.changed` event.** Each attestation, approval and trail created
+  with a commit commits one.
+  Webhooks subscribed to all event types and the Splunk/OTLP forwarders
+  receive it.
+- **Switch off.** `FIDES_GITSTATUS_GATE=false` stops `fides/gate` posts.
+  Switch branch protection back to `fides/compliance` first: commits that
+  require `fides/gate` would otherwise wait for it forever.
+
 ## Admission: positive evidence and digest pinning
 
 Two new admission checks (#575):

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"fides/pkg/auth"
+	"fides/pkg/db"
 )
 
 func approverIdentity(p *auth.Principal) string {
@@ -180,11 +182,8 @@ func (s *Server) handleRecordApproval(w http.ResponseWriter, r *http.Request) {
 			delegatingPrincipal, approver, trailID, p.OrgID, role)
 	}
 
-	if _, err := s.q(r.Context()).ExecContext(r.Context(),
-		`INSERT INTO trail_approvals (org_id, trail_id, approved_by, approver_kind, reason, role, delegated_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
-		 ON CONFLICT (trail_id, approved_by) DO UPDATE SET reason = EXCLUDED.reason, role = EXCLUDED.role, delegated_by = EXCLUDED.delegated_by, created_at = CURRENT_TIMESTAMP`,
-		p.OrgID, trailID, approver, kind, req.Reason, role, delegatedBy); err != nil {
+	// The approval and its fides/gate refresh event commit together (#574).
+	if err := s.recordApprovalTx(r.Context(), p.OrgID, trailID, approver, kind, req.Reason, role, delegatedBy); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -202,6 +201,28 @@ func (s *Server) handleRecordApproval(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, resp)
+}
+
+// recordApprovalTx upserts the approval and enqueues its trail.changed event in
+// one transaction, on the request's pinned connection under RLS. It commits
+// before the caller's SoD refresh, which opens its own transaction.
+func (s *Server) recordApprovalTx(ctx context.Context, orgID, trailID uuid.UUID, approver, kind, reason, role string, delegatedBy any) error {
+	tx, err := db.BeginTx(ctx, s.DB, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO trail_approvals (org_id, trail_id, approved_by, approver_kind, reason, role, delegated_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 ON CONFLICT (trail_id, approved_by) DO UPDATE SET reason = EXCLUDED.reason, role = EXCLUDED.role, delegated_by = EXCLUDED.delegated_by, created_at = CURRENT_TIMESTAMP`,
+		orgID, trailID, approver, kind, reason, role, delegatedBy); err != nil {
+		return err
+	}
+	if err := enqueueTrailChanged(ctx, tx, orgID, trailID, "approval"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // handleListApprovals lists a trail's approvals.
