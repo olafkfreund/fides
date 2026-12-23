@@ -270,6 +270,10 @@ The payload holds `exposure_id`, `environment_id`, `environment` (its name),
 `opened_at` and, on close, `closed_at`. An episode is not closed while its service runs an artifact Fides
 cannot judge (no digest, or neither an SBOM nor findings).
 
+Each transition is also written to the
+[exposure ledger](verifying-a-fides-audit-pack.md#proof-of-exposure), a signed-pack
+exportable trail (`GET /api/v1/exposure/ledger`).
+
 The [Exposure](exposure.md) API, CLI and MCP tools read what runs where.
 
 ## 13. Other integration config (CLI)

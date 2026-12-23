@@ -159,7 +159,7 @@ func TestPrincipalLabel(t *testing.T) {
 }
 
 func TestReservedConstantsMatchWriters(t *testing.T) {
-	want := []string{"segregation-of-duties", "flag.changed", "servicenow-change", "branch-protection", "cra.submission"}
+	want := []string{"segregation-of-duties", "flag.changed", "servicenow-change", "branch-protection", "cra.submission", "vuln-exposure"}
 	if len(reservedAttestationTypes) != len(want) {
 		t.Fatalf("reserved set has %d types, want %d", len(reservedAttestationTypes), len(want))
 	}
