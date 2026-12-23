@@ -105,7 +105,7 @@ and scored AI audit reports.
 | Variable | Purpose |
 |---|---|
 | `FIDES_EVENTS_ENABLED` | Turn on the outbox/dispatcher that drives sinks: webhooks, GitHub/GitLab commit-status, ServiceNow ITOM+CMDB, Slack |
-| `FIDES_EXPOSURE_MATCH_ENABLED` | `true` starts the per-tenant exposure matching job (`exposure.opened`, `exposure.kev_listed`, `exposure.closed`). Default off; also needs `FIDES_VULN_FEEDS` on. Independent of `FIDES_EVENTS_ENABLED` |
+| `FIDES_EXPOSURE_MATCH_ENABLED` | `true` starts the per-tenant exposure matching job (`exposure.opened`, `exposure.kev_listed`, `exposure.closed`). Default off; also needs `FIDES_VULN_FEEDS` on. Independent of `FIDES_EVENTS_ENABLED`, which is needed to deliver them; Slack then gets all of them, ServiceNow `kev_listed` and `cra.candidate.opened`, neither with the package name |
 | `FIDES_EXPOSURE_MATCH_INTERVAL` | Go duration between matching runs (default `1h`) |
 | `FIDES_VULN_FEEDS` | Public vulnerability feeds (CISA KEV, FIRST EPSS, opt-in OSV) into global tables: `off` (default), `download` (HTTPS, public files only) or `import` (air-gapped, reads `FIDES_VULN_FEEDS_DIR`). Independent of `FIDES_EVENTS_ENABLED` |
 | `FIDES_VULN_FEEDS_DIR` | Directory holding `known_exploited_vulnerabilities.json`, `epss_scores-current.csv.gz` and any `osv-<Ecosystem>.zip`; required for `import` |

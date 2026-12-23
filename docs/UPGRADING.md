@@ -7,6 +7,18 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Exposure events now reach Slack and ServiceNow
+
+With `FIDES_EXPOSURE_MATCH_ENABLED=true` and `FIDES_EVENTS_ENABLED=true`, a
+tenant's configured Slack channel receives the exposure events, and ServiceNow
+receives `exposure.kev_listed`. See [exposure notifications](exposure.md).
+
+- **The first run reaches them too.** Slack gets one message for each current
+  exposure and rate-limits incoming webhooks. A delivery that fails 8 times is
+  dead-lettered.
+- **ServiceNow alerts are not closed automatically.** `exposure.closed` is not
+  sent to ServiceNow.
+
 ## Exposure matching (off by default)
 
 `FIDES_EXPOSURE_MATCH_ENABLED=true`, with the vulnerability feeds on, starts a

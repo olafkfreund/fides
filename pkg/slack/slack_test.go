@@ -87,6 +87,26 @@ func TestFormatMessage(t *testing.T) {
 	}
 }
 
+func TestFormatMessageExposure(t *testing.T) {
+	const exposure = `{"vuln_id":"CVE-1","environment":"prod","service":"api","package":"SECRET-PKG"}`
+	for _, c := range []struct{ typ, payload, want string }{
+		{events.ExposureOpened, exposure, ":warning: CVE-1 now running in prod/api"},
+		{events.ExposureKEVListed, exposure, ":rotating_light: Actively exploited: CVE-1 in prod/api. Fix now"},
+		{events.ExposureClosed, exposure, ":white_check_mark: CVE-1 no longer running in prod/api"},
+		{events.CRACandidateOpened, `{"vuln_id":"CVE-1","package":"SECRET-PKG"}`,
+			":scales: CRA triage needed: CVE-1 (KEV) in production. Confirm or dismiss within 24h of awareness"},
+		{events.ExposureOpened, `{"vuln_id":"<a|b>","environment":"p&q","service":"<!channel>\nx"}`,
+			":warning: &lt;a|b&gt; now running in p&amp;q/&lt;!channel&gt; x"},
+		{events.ExposureOpened, `{`, "*Fides: exposure* (details unreadable)"},
+		{events.CRACandidateOpened, `{`, "*Fides: CRA triage* (details unreadable)"},
+		{"exposure.other", exposure, ""},
+	} {
+		if got := formatMessage(events.Event{Type: c.typ, Payload: []byte(c.payload)}); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.typ, got, c.want)
+		}
+	}
+}
+
 func TestCRADeadlineMessage(t *testing.T) {
 	ev := events.Event{Type: events.CRADeadlineOverdue, Payload: []byte(`{
 		"case_id":"d90baabe-29a9-4069-84c9-2f16211b3ebd",

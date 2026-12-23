@@ -178,10 +178,28 @@ disable the tenant's Slack or ServiceNow config, or unset
 
 ## Deviations
 
-None yet.
+- `portal/src/app/(portal)/help/page.tsx` and the skill's `configuration.md`
+  are in `files:` but no step names them: added the help entry for
+  `exposure.md` (it is unreachable in the portal otherwise) and extended the
+  `FIDES_EXPOSURE_MATCH_ENABLED` row. The portal was not built.
+- The throwaway Postgres was named `fides-595-w` and reached via `localhost`.
 
 ## Evidence
+
+- precondition: `grep -n "type Exposure struct" pkg/events/events.go` -> line 55
+- 1 red: `grep -c CRACandidate pkg/events/events.go` -> 0
+- 1: `go build ./... && go test ./pkg/events/ -count=1` -> ok
+- 2 red: `go test ./pkg/slack/ -run TestFormatMessageExposure -count=1` -> FAIL, `got ""` for every exposure and candidate row
+- 2: `go test ./pkg/slack/ -count=1 -v` -> all PASS
+- 3 red: `go test -p 1 ./pkg/servicenow/ -run 'ExposureRouting|ExposureEventDeliveredOnce' -count=1` -> FAIL, `sends = 0, status = "delivered"`; `exposure.kev_listed: want one record, got ""`; same for `cra.candidate.opened`
+- 3: `go test -p 1 ./pkg/servicenow/ -count=1 -v` (with DSN) -> all PASS
+- 4 red: `ls docs/exposure.md web/exposure.md` -> both missing
+- 4: `bash scripts/check-docs-web-parity.sh` -> same sections; `markdownlint-cli2` on the 6 changed .md files -> 0 errors
+- 5: `go build ./...`, `go vet ./...`, `go test -p 1 -count=1 ./...` -> exit 0
+- 5: CI integration command with DSN, `-timeout 30m` -> ok for all 6 packages, 0 skips
+- 5: gosec v2.28.0 -> 0 issues; golangci-lint v2.12.2 -> 0 issues
 
 ## Review triage
 
 - codex r1: not obtained (quota_exhausted)
+- codex-diff r1: not obtained (quota_exhausted)

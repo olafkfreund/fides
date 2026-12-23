@@ -67,6 +67,25 @@ type Exposure struct {
 	ClosedAt        *time.Time `json:"closed_at,omitempty"`
 }
 
+// CRACandidateOpened reports a KEV exposure in production that needs CRA triage.
+// Nothing emits it until #593.
+const CRACandidateOpened = "cra.candidate.opened"
+
+// CRACandidate is the payload of CRACandidateOpened.
+type CRACandidate struct {
+	CandidateID uuid.UUID              `json:"candidate_id"`
+	VulnID      string                 `json:"vuln_id"`
+	Exposures   []CRACandidateExposure `json:"exposures"`
+}
+
+// CRACandidateExposure is one exposure behind a candidate. It carries no package.
+type CRACandidateExposure struct {
+	ExposureID     uuid.UUID `json:"exposure_id"`
+	Environment    string    `json:"environment"`
+	Service        string    `json:"service"`
+	ArtifactSHA256 string    `json:"artifact_sha256"`
+}
+
 // Event is one outbox record.
 type Event struct {
 	ID         uuid.UUID
