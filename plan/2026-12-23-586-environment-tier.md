@@ -378,9 +378,59 @@ This adds an explicit tier. Decisions (spec D1-D10):
 
 ## Deviations
 
-None yet.
+- Step 1: case 6 (Writer 403) was red too, but only because its follow-up
+  GET had no `tier` key. The 403 assertion itself passed before the fix,
+  as forecast.
+- Step 6: the portal build at HEAD already fails locally:
+  `Module not found: Can't resolve 'zod-to-json-schema'`, imported by
+  `@mcp-b/webmcp-ts-sdk` through `src/lib/webmcp.ts`. It is an optional peer
+  that npm 11.19.1 `npm ci` does not install, although `package-lock.json`
+  lists it. Not caused by this change: the HEAD page fails the same way. To
+  verify the change, I ran `npm install --no-save zod-to-json-schema@3.25.2`
+  (node_modules only; lockfile and package.json unchanged), then built.
+- Step 6: the manual change-and-reload check in a browser was not done.
+  It needs a seeded admin login and a browser session. Persistence is
+  covered at the API level (step 1 case 4: PATCH set/clear, then GET). The
+  lead or owner should do the browser check before merge.
 
 ## Evidence
+
+- 1 red: `go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationEnvironmentTier$' -v` → FAIL: all 8 subtests; tier key missing (`tier = <nil> (present as string: false)`), case 8 `column "tier" of relation "environments" does not exist (42703)`
+- 1 red: `go test -p 1 -count=1 ./pkg/db/ -run '^TestEnvironmentTierMigrationIntegration$' -v` → FAIL: `open migrations/0035_environment_tier.sql: file does not exist`
+- 1: pkg/api/environment_tier_integration_test.go
+- 1: pkg/db/environment_tier_migration_integration_test.go
+- 2 red: `go test -p 1 -count=1 ./pkg/db/ -run '^TestEnvironmentTierMigrationIntegration$' -v` → FAIL: `open migrations/0035_environment_tier.sql: file does not exist` (before the migration)
+- 2: `go test -p 1 -count=1 ./pkg/db/ -run '^TestEnvironmentTierMigrationIntegration$' -v` → `--- PASS: TestEnvironmentTierMigrationIntegration`
+- 2: `go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationEnvironmentTier$' -v` → `--- PASS: …/database_rejects_an_unknown_tier`, other 7 still FAIL (expected until step 3)
+- 2: `go test -p 1 -count=1 ./pkg/db/ -run Integration` → `ok fides/pkg/db`
+- 2: `go test -p 1 -count=1 ./pkg/db/ -run '^TestEnvironmentTierMigrationIntegration$'` with the `conrelid` line temporarily removed → FAIL `tier 'prod': err = <nil>, want SQLSTATE 23514` (the F1 guard matters; file restored)
+- 3: `go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationEnvironmentTier$' -v` → PASS, all 8 subtests
+- 3: `go test -count=1 -p 1 ./pkg/api/ -run 'TestValidEnvironmentTier|TestEnvironmentLifecycleIntegration|Archiv'` → `ok fides/pkg/api`
+- 3: `go test -p 1 -count=1 ./pkg/api/ -run '^TestCreateEnvironment$'` (fresh container) → `--- PASS: TestCreateEnvironment`
+- 3: `go test -p 1 -count=1 ./pkg/api/ -run '^TestRecreatingAnArchivedEnvironmentUnarchivesIt$'` (fresh container) → `--- PASS`
+- 3: `go test -p 1 -count=1 ./pkg/api/ -run '^TestListEndpointsEmptyReturnArray$'` (fresh container) → `--- PASS`
+- 4: `go test -count=1 ./pkg/api/ -run 'TestOpenAPIEnvironmentTier|TestOpenAPIDocumentIsValidJSON|TestSwaggerJSONValid|Documented|TestValidEnvironmentTier' -v` → PASS (TestOpenAPIEnvironmentTier, TestEveryRouteIsDocumented, TestEveryDocumentedPathIsRegistered, TestSwaggerJSONValid)
+- 5: `go test -count=1 ./cmd/cli/ -run TestEnvTierCommands -v` → `--- PASS: TestEnvTierCommands` (create --tier, set-tier)
+- 5: `go run ./cmd/cli env set-tier 2>&1 | grep -q 'fides env set-tier --env' && echo dispatch-ok` → dispatch-ok
+- 5: `for f in docs/cli-reference.md web/cli-reference.md; do grep -q 'fides env set-tier --env' $f && grep -q 'env create.*--tier' $f || echo MISSING $f; done` → (no output)
+- 5: `bash scripts/check-docs-web-parity.sh` → docs/ and web/ document the same sections.
+- 6: `unset NODE_ENV && npm run build` (after the `--no-save` peer install, see Deviations) → exit 0, `✓ Compiled successfully`, `/environments` prerendered
+- 6: `npx --no-install tsc --noEmit -p .` → exit 0
+- 6: `npx --no-install eslint 'src/app/(portal)/environments/page.tsx'` → exit 0- 7: `go build ./... && go vet ./...` → BUILD_VET_OK
+- 7: `go test -p 1 -count=1 -timeout 30m ./...` (with FIDES_TEST_DB_DSN) → exit 0, no FAIL
+- 7: `go test -p 1 -count=1 -timeout 30m ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd'` → exit 0, all ok
+- 7: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high ./...` → Files 165, Issues 0
+- 7: `bash scripts/check-docs-web-parity.sh` → docs/ and web/ document the same sections.
+- 7: `markdownlint-cli2 plan/… spec/… intent/… docs/cli-reference.md web/cli-reference.md` → 0 errors
+- O1: `go test -p 1 -count=1 ./pkg/db/ -run '^TestEnvironmentTierMigrationIntegration$'` → PASS (23514 for 'prod')
+- O1: pkg/db/migrations/0035_environment_tier.sql
+- O2: `go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationEnvironmentTier$' -v` → PASS (cases 1-6)
+- O2: `go test -count=1 ./cmd/cli/ -run TestEnvTierCommands` → ok
+- O3: `go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationEnvironmentTier$' -v` → PASS (cases 1, 4, 7: tier present as a JSON string)
+- O4: `go test -p 1 -count=1 ./pkg/db/ -run '^TestEnvironmentTierMigrationIntegration$'` → PASS (seeded row tier IS NULL after two applies)
+- O4: `go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationEnvironmentTier$' -v` → PASS (cases 2-3)
+- O5: `go test -count=1 ./pkg/api/ -run TestOpenAPIEnvironmentTier` → ok
+- O5: `bash scripts/check-docs-web-parity.sh` → docs/ and web/ document the same sections.
 
 ## Review triage
 

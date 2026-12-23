@@ -30,6 +30,18 @@ type createEnvironmentReq struct {
 	Name        string `json:"name"`
 	Type        string `json:"type"` // Includes docker, k8s, ecs, lambda, cloud-run, azure-apps, s3 and server.
 	Description string `json:"description"`
+	Tier        string `json:"tier"` // Lifecycle tier; "" is unset. Never inferred from Type.
+}
+
+const invalidTierMessage = "invalid tier: must be production, staging or dev"
+
+// validEnvironmentTier accepts "" (unset) and the tiers the database CHECK allows.
+func validEnvironmentTier(tier string) bool {
+	switch tier {
+	case "", "production", "staging", "dev":
+		return true
+	}
+	return false
 }
 
 // handleCreateEnvironment creates (or upserts by name) an environment for the
@@ -50,15 +62,22 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "name and type are required", http.StatusBadRequest)
 		return
 	}
+	if !validEnvironmentTier(req.Tier) {
+		http.Error(w, invalidTierMessage, http.StatusBadRequest)
+		return
+	}
 	var id uuid.UUID
+	var tier string
+	// An omitted or empty tier keeps the stored one on re-registration.
 	err := s.q(r.Context()).QueryRowContext(r.Context(),
-		`INSERT INTO environments (id, org_id, name, type, description)
-		 VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO environments (id, org_id, name, type, description, tier)
+		 VALUES ($1, $2, $3, $4, $5, NULLIF($7, ''))
 		 ON CONFLICT (org_id, name) DO UPDATE
-		 SET type = EXCLUDED.type, description = EXCLUDED.description, archived = FALSE
+		 SET type = EXCLUDED.type, description = EXCLUDED.description, archived = FALSE,
+		     tier = COALESCE(EXCLUDED.tier, environments.tier)
 		 WHERE NOT $6
-		 RETURNING id`,
-		uuid.New(), orgID, req.Name, req.Type, req.Description, r.URL.Query().Get("create_only") == "true").Scan(&id)
+		 RETURNING id, COALESCE(tier, '')`,
+		uuid.New(), orgID, req.Name, req.Type, req.Description, r.URL.Query().Get("create_only") == "true", req.Tier).Scan(&id, &tier)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "environment name already exists", http.StatusConflict)
 		return
@@ -70,7 +89,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(map[string]any{
-		"id": id, "name": req.Name, "type": req.Type, "description": req.Description,
+		"id": id, "name": req.Name, "type": req.Type, "description": req.Description, "tier": tier,
 	})
 }
 
@@ -93,7 +112,7 @@ func (s *Server) handleGetEnvironment(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	row := s.q(ctx).QueryRowContext(ctx, `
-		SELECT id, name, type, COALESCE(description, ''), archived
+		SELECT id, name, type, COALESCE(description, ''), archived, COALESCE(tier, '')
 		FROM environments WHERE id = $1 AND org_id = $2`, id, orgID)
 	writeEnvironmentRecord(w, row)
 }
@@ -113,6 +132,7 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request)
 		Name        *string `json:"name"`
 		Type        *string `json:"type"`
 		Description *string `json:"description"`
+		Tier        *string `json:"tier"` // nil (omitted or null) keeps it; "" clears it.
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		badRequest(w, err)
@@ -123,20 +143,25 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "name and type cannot be blank", http.StatusBadRequest)
 		return
 	}
+	if req.Tier != nil && !validEnvironmentTier(*req.Tier) {
+		http.Error(w, invalidTierMessage, http.StatusBadRequest)
+		return
+	}
 	ctx := r.Context()
 	row := s.q(ctx).QueryRowContext(ctx, `
 		UPDATE environments
-		SET name = COALESCE($3, name), type = COALESCE($4, type), description = COALESCE($5, description)
+		SET name = COALESCE($3, name), type = COALESCE($4, type), description = COALESCE($5, description),
+		    tier = CASE WHEN $6::text IS NULL THEN tier ELSE NULLIF($6, '') END
 		WHERE id = $1 AND org_id = $2
-		RETURNING id, name, type, COALESCE(description, ''), archived`,
-		id, orgID, req.Name, req.Type, req.Description)
+		RETURNING id, name, type, COALESCE(description, ''), archived, COALESCE(tier, '')`,
+		id, orgID, req.Name, req.Type, req.Description, req.Tier)
 	writeEnvironmentRecord(w, row)
 }
 
 func writeEnvironmentRecord(w http.ResponseWriter, row *sql.Row) {
 	var env environmentRecord
 	var pqErr *pq.Error
-	err := row.Scan(&env.ID, &env.Name, &env.Type, &env.Description, &env.Archived)
+	err := row.Scan(&env.ID, &env.Name, &env.Type, &env.Description, &env.Archived, &env.Tier)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		http.Error(w, "environment not found", http.StatusNotFound)
@@ -163,6 +188,7 @@ type environmentView struct {
 	Name          string                       `json:"name"`
 	Type          string                       `json:"type"`
 	Description   string                       `json:"description"`
+	Tier          string                       `json:"tier"`
 	LastSnapshot  string                       `json:"lastSnapshot"`
 	Running       []environmentRuntimeArtifact `json:"running"`
 	Drifts        []string                     `json:"drifts"`
@@ -181,7 +207,7 @@ func (s *Server) handleListEnvironments(w http.ResponseWriter, r *http.Request) 
 	}
 	includeArchived := r.URL.Query().Get("include_archived") == "true"
 	rows, err := s.queryPage(r, page, `
-		SELECT id, name, type, COALESCE(description, ''), archived /* page keys */
+		SELECT id, name, type, COALESCE(description, ''), COALESCE(tier, ''), archived /* page keys */
 		FROM environments WHERE org_id = $1 AND ($2 OR NOT archived)
 		  AND strpos(lower(name), lower($3)) > 0`, orgID, includeArchived, r.URL.Query().Get("name"))
 	if err != nil {
@@ -199,7 +225,7 @@ func (s *Server) handleListEnvironments(w http.ResponseWriter, r *http.Request) 
 	byID := map[string]*environmentView{}
 	for rows.Next() {
 		var ev listedEnvironment
-		if err := rows.Scan(&ev.ID, &ev.Name, &ev.Type, &ev.Description, &ev.Archived); err != nil {
+		if err := rows.Scan(&ev.ID, &ev.Name, &ev.Type, &ev.Description, &ev.Tier, &ev.Archived); err != nil {
 			internalError(w, err)
 			return
 		}
@@ -325,9 +351,9 @@ func (s *Server) handleExportEnvironmentAudit(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	queryEnv := `SELECT id, name, type, COALESCE(description, '') AS description FROM environments WHERE id = $1 AND org_id = $2`
+	queryEnv := `SELECT id, name, type, COALESCE(description, '') AS description, COALESCE(tier, '') FROM environments WHERE id = $1 AND org_id = $2`
 	var ev environmentView
-	err = s.q(r.Context()).QueryRowContext(r.Context(), queryEnv, envID, orgID).Scan(&ev.ID, &ev.Name, &ev.Type, &ev.Description)
+	err = s.q(r.Context()).QueryRowContext(r.Context(), queryEnv, envID, orgID).Scan(&ev.ID, &ev.Name, &ev.Type, &ev.Description, &ev.Tier)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("environment not found: %v", err), http.StatusNotFound)
 		return

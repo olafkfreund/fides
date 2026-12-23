@@ -3904,7 +3904,12 @@ const SwaggerJSON = `{
             "type": "string",
             "description": "Runtime type. Common values include docker, k8s, ecs, lambda, cloud-run, azure-apps, s3 and server."
           },
-          "description": { "type": "string" }
+          "description": { "type": "string" },
+          "tier": {
+            "type": "string",
+            "enum": ["", "production", "staging", "dev"],
+            "description": "Lifecycle tier, set explicitly and never inferred from type. Empty means unset. On create, omitted, null or empty keeps the stored tier; on PATCH, omitted or null keeps it and empty clears it."
+          }
         }
       },
       "AttestationType": {

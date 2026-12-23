@@ -143,8 +143,10 @@ func main() {
 			handleEnvArchive(config, os.Args[3:], true)
 		case "unarchive":
 			handleEnvArchive(config, os.Args[3:], false)
+		case "set-tier":
+			handleEnvSetTier(config, os.Args[3:])
 		default:
-			fmt.Println("Usage: fides env <create|list|diff|verify|archive|unarchive> ...")
+			fmt.Println("Usage: fides env <create|list|diff|verify|archive|unarchive|set-tier> ...")
 			os.Exit(1)
 		}
 	case "version", "--version", "-v":
@@ -201,6 +203,7 @@ func printUsage() {
 	fmt.Println("  env diff         Diff two environment snapshots (--env <id> [--from --to] [--reevaluate-change CHGxxxx])")
 	fmt.Println("  env verify       Runtime MCP compliance check (--env --server --tool --rule ...)")
 	fmt.Println("  env archive      Retire an environment from control coverage (--env <id>); unarchive restores it")
+	fmt.Println("  env set-tier     Set an environment's lifecycle tier (--env <id> --tier production|staging|dev)")
 	fmt.Println("  dashboard        Interactive terminal dashboard of live server stats (TUI)")
 	fmt.Println("  sbom diff        Diff two local SBOM files (added/removed/changed components) [--json]")
 	fmt.Println("  vuln diff        Diff two scan reports; gate on NEW CVEs (--format trivy|snyk|sarif) [--fail-on-new]")

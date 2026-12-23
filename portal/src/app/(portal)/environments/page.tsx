@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CheckCircle2, XCircle, RefreshCw, Info, ChevronDown, ChevronRight, Loader2, Archive, ArchiveRestore } from "lucide-react";
-import { ApiError, apiList, apiPost } from "@/lib/api";
+import { ApiError, api, apiList, apiPost } from "@/lib/api";
 import { usePagedList } from "@/lib/usePagedList";
 import { LoadMore } from "@/components/LoadMore";
 import { PageHeader, Panel, Chip, Donut, DistBars } from "@/components/dash";
@@ -10,7 +10,7 @@ import { runtimeTypeLabel } from "@/lib/environment";
 
 type RuntimeArtifact = { service: string; sha256: string; registered: boolean; name: string };
 type Env = {
-  id: string; name: string; type: string; description?: string; archived?: boolean;
+  id: string; name: string; type: string; description?: string; archived?: boolean; tier?: string;
   lastSnapshot?: string; running?: RuntimeArtifact[]; drifts?: string[]; shadowChanges?: string[];
 };
 type MCPConn = { id: string; name: string; transport: string; command?: string };
@@ -62,6 +62,16 @@ export default function Environments() {
     try {
       await apiPost(`/api/v1/environments/${id}/${archived ? "archive" : "unarchive"}`, {});
       if (archived && sel === id) setSel("");
+      await load(path);
+    } catch (x) { setErr(String((x as Error).message || x)); }
+    finally { setBusy(""); }
+  };
+
+  // Lifecycle tier (production|staging|dev, "" clears it). Set explicitly, never inferred.
+  const setTier = async (id: string, tier: string) => {
+    setBusy(id);
+    try {
+      await api("PATCH", `/api/v1/environments/${id}`, { tier });
       await load(path);
     } catch (x) { setErr(String((x as Error).message || x)); }
     finally { setBusy(""); }
@@ -184,11 +194,26 @@ export default function Environments() {
                     <div>
                       <span className="font-semibold">{e.name}</span>
                       <span className="ml-2"><Chip tone="muted">{runtimeTypeLabel(e.type)}</Chip></span>
+                      {e.tier && <span className="ml-2"><Chip tone={e.tier === "production" ? "gold" : "muted"}>{e.tier}</Chip></span>}
                       {e.archived && <span className="ml-2"><Chip tone="muted">ARCHIVED</Chip></span>}
                       {e.description && <div className="mt-0.5 text-xs text-muted-foreground">{e.description}</div>}
                     </div>
                     <div className="flex items-center gap-2">
                       {!e.archived && <Chip tone={secure ? "ok" : "warn"}>{secure ? "SECURE" : "DRIFT"}</Chip>}
+                      <select
+                        aria-label="Tier"
+                        value={e.tier ?? ""}
+                        disabled={busy === e.id}
+                        onClick={(ev) => ev.stopPropagation()}
+                        onKeyDown={(ev) => ev.stopPropagation()}
+                        onChange={(ev) => setTier(e.id, ev.target.value)}
+                        title="Lifecycle tier (Admin)"
+                        className="rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground">
+                        <option value="">no tier</option>
+                        <option value="production">production</option>
+                        <option value="staging">staging</option>
+                        <option value="dev">dev</option>
+                      </select>
                       <button
                         onClick={(ev) => { ev.stopPropagation(); setArchived(e.id, !e.archived); }}
                         disabled={busy === e.id}
