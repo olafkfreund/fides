@@ -130,6 +130,7 @@ func (s *Server) handleSchemalessReport(w http.ResponseWriter, r *http.Request) 
 		internalError(w, err)
 		return
 	}
+	defer rows.Close() // closed early below; a second Close is a no-op
 	types := []schemalessType{}
 	for rows.Next() {
 		var e schemalessType
