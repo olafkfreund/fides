@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 593
 spec: spec/2026-12-23-593-cra-triage-candidates.md
 tiers:
