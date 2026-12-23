@@ -113,6 +113,9 @@ func matchOrg(ctx context.Context, tx *sql.Tx, orgID uuid.UUID, now time.Time) e
 	if err := trackExposure(ctx, tx, orgID, now); err != nil {
 		return fmt.Errorf("track exposure: %w", err)
 	}
+	if err := openCRACandidates(ctx, tx, orgID); err != nil {
+		return fmt.Errorf("open CRA candidates: %w", err)
+	}
 	return nil
 }
 

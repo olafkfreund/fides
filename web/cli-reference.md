@@ -161,6 +161,9 @@ they work in a pipeline before anything has been recorded.
 | `fides cra correct --case <id> --file <correction.json>` | Record new milestone information or correct a deadline trigger |
 | `fides cra export --case <id> --file <stage.json>` | Save a draft worksheet for filing in the ENISA platform |
 | `fides cra submit --case <id> --file <submission.json>` | Record the actual filing that an operator confirms |
+| `fides cra candidates [--status open]` | List triage candidates (KEV exposures in production awaiting a decision; not cases) |
+| `fides cra candidates confirm --id <id> --awareness <RFC3339> --title <title>` | Admin: open a CRA case from a candidate, with the time you became aware |
+| `fides cra candidates dismiss --id <id> --reason <text>` | Admin: record why a candidate is not reportable |
 | `fides change-gate --trail <id>` | Evidence-backed approve/hold verdict + 0–100 risk score (exits 2 on HOLD) |
 | `fides approve --trail <id> [--reason <r>] [--role approver\|deployer] [--revoke]` | Record (or, with `--revoke`, withdraw) a segregation-of-duties approval (human vs machine; four-eyes = 2 distinct humans); refreshes the trail's `segregation-of-duties` attestation proving committer != approver != deployer. Never counts as the human approval when `FIDES_REQUIRE_HUMAN_APPROVAL=true` (API keys are not a login) |
 

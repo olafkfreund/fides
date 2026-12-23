@@ -206,6 +206,102 @@ const SwaggerJSON = `{
         }
       }
     },
+    "/cra/candidates": {
+      "get": {
+        "summary": "List CRA triage candidates",
+        "description": "A candidate is not a CRA case: no reporting clock runs until an admin confirms it.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "dismissed",
+                "confirmed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CollectionPage"
+          },
+          "400": {
+            "description": "Invalid status"
+          }
+        }
+      }
+    },
+    "/cra/candidates/{id}/dismiss": {
+      "post": {
+        "summary": "Dismiss a CRA triage candidate",
+        "responses": {
+          "200": {
+            "description": "Dismissed candidate"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Candidate is not open"
+          }
+        },
+        "description": "Requires a tenant Admin. Body: reason (1 to 2000 characters)."
+      },
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ]
+    },
+    "/cra/candidates/{id}/confirm": {
+      "post": {
+        "summary": "Confirm a CRA triage candidate and open its case",
+        "responses": {
+          "201": {
+            "description": "Case with deadlines, candidate_id and unlinked_artifacts"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Candidate is not open"
+          }
+        },
+        "description": "Requires a tenant Admin. Body: awareness_at (required, not in the future) and title."
+      },
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ]
+    },
     "/cra/cases": {
       "get": {
         "summary": "List CRA reporting cases",

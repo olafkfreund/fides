@@ -243,18 +243,25 @@ func getCRACase(c *craTx, _ *http.Request) (any, error) {
 	return c.detail()
 }
 
+type craCaseInput struct {
+	Kind               string     `json:"kind"`
+	Title              string     `json:"title"`
+	CVE                string     `json:"cve"`
+	AwarenessAt        time.Time  `json:"awareness_at"`
+	MeasureAvailableAt *time.Time `json:"measure_available_at"`
+	Links              []craLink  `json:"links"`
+}
+
 func createCRACase(c *craTx, r *http.Request) (any, error) {
-	var req struct {
-		Kind               string     `json:"kind"`
-		Title              string     `json:"title"`
-		CVE                string     `json:"cve"`
-		AwarenessAt        time.Time  `json:"awareness_at"`
-		MeasureAvailableAt *time.Time `json:"measure_available_at"`
-		Links              []craLink  `json:"links"`
-	}
+	var req craCaseInput
 	if err := readCRARequest(r, &req); err != nil {
 		return nil, err
 	}
+	return c.openCase(req)
+}
+
+// openCase validates and stores a new case with its links and deadlines.
+func (c *craTx) openCase(req craCaseInput) (any, error) {
 	req.Title = strings.TrimSpace(req.Title)
 	req.CVE = strings.ToUpper(strings.TrimSpace(req.CVE))
 	if (req.Kind != "vulnerability" && req.Kind != "severe-incident") ||

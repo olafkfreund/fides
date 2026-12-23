@@ -97,3 +97,19 @@ func TestCRADeadlineMessage(t *testing.T) {
 		t.Fatalf("unexpected reminder %q", text)
 	}
 }
+
+func TestCRACandidateMessage(t *testing.T) {
+	payload := []byte(`{"candidate_id":"d90baabe-29a9-4069-84c9-2f16211b3ebd","vuln_id":"CVE-2026-1234",
+		"exposures":[{"environment":"secretenv","service":"secretsvc"},{"environment":"secretenv","service":"other"}]}`)
+	for eventType, clock := range map[string]bool{events.CRACandidateOpened: true, events.CRACandidateNewExposure: false} {
+		text := formatMessage(events.Event{Type: eventType, Payload: payload})
+		if !strings.Contains(text, "CVE-2026-1234") || !strings.Contains(text, "d90baabe-29a9-4069-84c9-2f16211b3ebd") ||
+			!strings.Contains(text, "2 ") || strings.Contains(text, "secret") ||
+			strings.Contains(text, "no CRA clock is running until an admin confirms") != clock {
+			t.Errorf("%s message = %q", eventType, text)
+		}
+		if formatMessage(events.Event{Type: eventType, Payload: []byte(`{`)}) == "" {
+			t.Errorf("%s: unreadable payload gave no message", eventType)
+		}
+	}
+}

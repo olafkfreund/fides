@@ -308,8 +308,34 @@ delete them. Undelivered `cra.candidate.*` events stay in
 
 ## Deviations
 
+- `pkg/api/auth_routes_test.go` and `pkg/api/auth_routes_integration_test.go`
+  are not in `files:` but had to change: `TestMutationRouteInventory` fails for
+  any new mutating route until it is classified. Added the two candidate routes
+  (Admin) and their fixture row.
+- Step 3: the negative cases also proved the `closed_at IS NULL` guard by
+  removing it once.
+- The test database DSN uses `host=localhost` and container `fides-593-db`.
+
 ## Evidence
+
+- 1 red: `go test -p 1 ./pkg/db/ -count=1` (table only) -> FAIL, `cra_candidates` has no RLS policy
+- 1: `go test -p 1 ./pkg/db/ -count=1` -> ok
+- 2 red: `go test -p 1 ./pkg/api/ -run CRACandidate -count=1` -> 11 FAIL on assertions (501 or no candidate); `DetectSkips` passes against the stub
+- 3: `go test -p 1 ./pkg/api/ -run CRACandidateDetect -count=1 -v` -> 6 PASS
+- 3 guard proof: same test `DetectSkips` without `e.tier`, without the env check, without `closed_at IS NULL` -> FAIL each time; restored
+- 4: `go test -p 1 ./pkg/api/ -run TestCRA -count=1 -v` -> PASS, no CRA test edited (refactor, no red run)
+- 5: `go test -p 1 ./pkg/api/ -run 'CRA|OpenAPI|Swagger|Documented' -count=1 -v` -> PASS, 131 of 131 routes documented
+- 6 red: `go test ./pkg/slack/ -count=1` -> FAIL `TestCRACandidateMessage`, empty message
+- 6: `go test ./pkg/slack/ -count=1` -> ok; `go build ./...` -> ok
+- 7 red: `go test ./cmd/cli/ -run CRA -count=1` -> FAIL, `unknown subcommand "candidates"`
+- 7: `go test ./cmd/cli/ -run CRA -count=1` -> ok
+- 8: `bash scripts/check-docs-web-parity.sh` -> same sections; `markdownlint-cli2` on 9 files -> 0 errors
+- 9 red: `go test -p 1 -count=1 ./...` -> FAIL `TestMutationRouteInventory` (see Deviations)
+- 9: `go build ./...`, `go vet ./...`, `go test -p 1 -count=1 ./...` -> all ok
+- 9: CI integration command with `-timeout 30m` -> ok, no FAIL
+- 9: gosec v2.28.0 -> 0 issues; golangci-lint v2.12.2 -> 0 issues
 
 ## Review triage
 
 - codex r1: not obtained (quota_exhausted)
+- codex-diff r1: not obtained (quota_exhausted)

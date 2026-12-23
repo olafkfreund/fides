@@ -81,6 +81,17 @@ func formatMessage(ev events.Event) string {
 		}
 		return fmt.Sprintf("*Fides: CRA %s %s* for case `%s` (deadline %s).",
 			deadline.Stage, status, deadline.CaseID, deadline.DueAt.UTC().Format(time.RFC3339))
+	case events.CRACandidateOpened, events.CRACandidateNewExposure:
+		var c events.CRACandidate
+		if err := json.Unmarshal(ev.Payload, &c); err != nil {
+			return "*Fides: CRA triage candidate* (details unreadable)"
+		}
+		if ev.Type == events.CRACandidateNewExposure {
+			return fmt.Sprintf("*Fides: %d new production exposure(s)* for the already decided CRA candidate `%s` (%s).",
+				len(c.Exposures), c.CandidateID, c.VulnID)
+		}
+		return fmt.Sprintf("*Fides: CRA triage candidate %s* (`%s`): %d production exposure(s); no CRA clock is running until an admin confirms.",
+			c.VulnID, c.CandidateID, len(c.Exposures))
 	case "snapshot.noncompliant":
 		var p struct {
 			EnvironmentID string   `json:"environment_id"`
