@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 593
 intent: intent/2026-12-23-593-cra-triage-candidates.md
 ---
