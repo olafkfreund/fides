@@ -7,6 +7,31 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## fides-mcp is read-only by default
+
+- **Write tools need an opt-in.** `fides-mcp` now lists and runs only read
+  tools unless you set `FIDES_MCP_WRITE=true` (or pass `--write`).
+  `--read-only=false` and `FIDES_MCP_READ_ONLY=false` no longer enable
+  writes. To turn writes on, remove `--read-only` from `args` and unset
+  `FIDES_MCP_READ_ONLY`, which still win, and prefer the env variable over
+  `--write`.
+- **Service-account keys only.** `fides-mcp` refuses to start with the
+  server's static `FIDES_API_TOKEN`, which acts as Admin. Issue a
+  read-only Viewer key for reads, or a Writer key for write mode (see
+  [mcp-server.md](mcp-server.md)). The CLI and CI keep using the static
+  token unchanged.
+- **Never Admin through `fides-mcp`.** The API treats an Admin credential
+  presented by `fides-mcp` as Writer, and never lets it record approvals on
+  someone's behalf. So `create_flow` returns 403: create flows in the
+  portal (**Create flow**) or with `POST /api/v1/flows` and an Admin
+  credential.
+- **Order.** The Writer cap lives in the API: a new `fides-mcp` against an
+  older API keeps the key's full role. Upgrade the API first, then
+  `fides-mcp`. Roll back `fides-mcp` first, then the API. Before running an
+  older `fides-mcp`, remove `--write` (the old binary exits on an unknown
+  flag); it starts in write mode again, so add `--read-only` to keep reads
+  only.
+
 ## Admission webhook
 
 - **Enforce mode now denies when the tenant is missing.** With

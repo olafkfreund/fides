@@ -182,7 +182,7 @@ Add the following configuration to your `claude_desktop_config.json` (located at
 * `search_artifacts` / `search_attestations`: Query recorded artifacts and evidence.
 * `get_controls_coverage`: Report control coverage across frameworks and environments.
 * `get_deployment_frequency`: Return DORA-style delivery metrics.
-* `create_flow`: Converse with LLM to register new pipeline flow streams.
+* `create_flow`: Register a flow; needs an Admin credential, so `fides-mcp` refuses it (use the portal's Create flow).
 * `create_trail` / `report_artifact` / `report_attestation`: Programmatic inputs to register pipeline activities and evidence.
 * ServiceNow tools for reading change events and driving change-gate write-back.
 

@@ -61,19 +61,29 @@ Before rolling back, list each service account's keys with
 
 ## Read-only and write access
 
-Read-only mode lists only read tools and rejects direct calls to write tools.
-Set `--read-only` or `FIDES_MCP_READ_ONLY=true` to enable it. An explicit flag
-takes precedence over the environment setting.
+`fides-mcp` starts read-only: it lists only read tools and rejects direct
+calls to write tools with an error naming the opt-in. Write tools need
+`FIDES_MCP_WRITE=true` or `--write`; the flag takes precedence over the
+environment setting.
 
-Existing configurations keep their write-capable tool list unless you enable
-read-only mode. ServiceNow change status and CMDB search require a write-capable
-session because they can request a ServiceNow OAuth token. ServiceNow grounding
-remains available in read-only mode.
+`--read-only` and `FIDES_MCP_READ_ONLY=true` still force read-only, even
+with `FIDES_MCP_WRITE=true`, so remove them when you turn writes on.
+`--read-only=false` no longer enables writes. Prefer the env variable over
+`--write`: an older `fides-mcp` ignores the variable but exits on the
+unknown flag.
 
-For a client that needs writes, set `--read-only=false` and use
-a separate credential with the required role. Configure the client to request
-approval for write calls. MCP tool annotations describe tool behavior to the
-client. The server and API enforce access independently.
+ServiceNow change status and CMDB search need write mode because they can
+request a ServiceNow OAuth token. ServiceNow grounding remains available in
+read-only mode.
+
+`fides-mcp` accepts only service-account keys (`fides_…`) and refuses to
+start with the server's static token, which acts as Admin. For write mode,
+use a separate Writer key and configure the client to ask for approval on
+write calls. The API treats any Admin credential presented by `fides-mcp`
+as Writer and never lets it record approvals on someone's behalf; this cap
+lives in the API, so upgrade the API before `fides-mcp`. MCP tool
+annotations describe tool behavior to the client. The server and API
+enforce access independently.
 
 ## Tools
 
@@ -85,7 +95,7 @@ client. The server and API enforce access independently.
 | `search_attestations` | Find attestations by evidence type / compliance status |
 | `get_controls_coverage` | Governance controls + per-environment coverage |
 | `get_deployment_frequency` | Weekly deployment frequency per environment |
-| `create_flow` / `create_trail` / `report_artifact` / `report_attestation` | Record provenance from an agent |
+| `create_flow` / `create_trail` / `report_artifact` / `report_attestation` | Record provenance from an agent (write mode; `create_flow` needs Admin, so it is refused here: use the portal's Create flow) |
 | `get_change_request_status` / `create_compliance_incident` / `search_cmdb_ci` | ServiceNow change/incident/CMDB |
 
 `report_attestation` accepts the optional legacy `is_compliant` argument as a

@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"fides/pkg/api"
+	"fides/pkg/crypto"
 	"fides/pkg/db"
 
 	"github.com/google/uuid"
@@ -60,6 +61,22 @@ func TestMCPComplianceIntegration(t *testing.T) {
 	seed("INSERT INTO artifacts (sha256, org_id, trail_id, name, type) VALUES ($1, $2, $3, 'fixture image', 'docker')", digest, org, trail)
 	seed("INSERT INTO attestation_types (org_id, name, jq_rules) VALUES ($1, 'test-result', ARRAY['.passed == true'])", org)
 
+	// fides-mcp accepts only service-account keys (#573); mint them directly.
+	serviceKey := func(role string, readOnly bool) string {
+		t.Helper()
+		account, prefix, secret := uuid.New(), strings.ReplaceAll(uuid.NewString(), "-", "")[:12], uuid.NewString()
+		hash, err := crypto.HashPassword(secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed("INSERT INTO service_accounts (id, org_id, name, role) VALUES ($1, $2, $3, $4)", account, org, "mcp-"+prefix, role)
+		seed("INSERT INTO service_account_keys (id, service_account_id, prefix, key_hash, read_only) VALUES ($1, $2, $3, $4, $5)",
+			uuid.New(), account, prefix, hash, readOnly)
+		return "fides_" + prefix + "_" + secret
+	}
+	writerKey, readOnlyKey := serviceKey("Writer", false), serviceKey("Viewer", true)
+
+	// The API refuses every bearer unless its static token is configured.
 	token := uuid.NewString()
 	t.Setenv("FIDES_API_TOKEN", token)
 	t.Setenv("FIDES_API_ORG_ID", org.String())
@@ -130,7 +147,8 @@ func TestMCPComplianceIntegration(t *testing.T) {
 	send(5, "tools/call", map[string]any{"name": "check_compliance", "arguments": map[string]string{"artifact_sha256": errorDigest}})
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMCPComplianceIntegration$")
-	cmd.Env = append(os.Environ(), "FIDES_MCP_TEST_PROCESS=1", "FIDES_MCP_READ_ONLY=false", "FIDES_SERVER_URL="+server.URL)
+	cmd.Env = append(os.Environ(), "FIDES_MCP_TEST_PROCESS=1", "FIDES_MCP_WRITE=true", "FIDES_SERVER_URL="+server.URL,
+		"FIDES_API_TOKEN="+writerKey)
 	cmd.Stdin = &input
 	cmd.Stderr = os.Stderr
 	output, err := cmd.Output()
@@ -206,5 +224,36 @@ func TestMCPComplianceIntegration(t *testing.T) {
 	}
 	if err := decoder.Decode(&json.RawMessage{}); err != io.EOF {
 		t.Fatalf("unexpected output after the last reply: %v", err)
+	}
+
+	// A read-only key cannot write through fides-mcp, even in write mode: the API refuses it.
+	countAttestations := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow("SELECT count(*) FROM attestations WHERE trail_id = $1", trail).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	attestationsBefore := countAttestations()
+	input.Reset()
+	send(1, "tools/call", map[string]any{"name": "report_attestation", "arguments": report})
+	readOnlyRun := exec.Command(os.Args[0], "-test.run=^TestMCPComplianceIntegration$")
+	readOnlyRun.Env = append(os.Environ(), "FIDES_MCP_TEST_PROCESS=1", "FIDES_MCP_WRITE=true", "FIDES_SERVER_URL="+server.URL,
+		"FIDES_API_TOKEN="+readOnlyKey)
+	readOnlyRun.Stdin = &input
+	readOnlyRun.Stderr = os.Stderr
+	output, err = readOnlyRun.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder = json.NewDecoder(bytes.NewReader(output))
+	var refused ToolCallResult
+	read(1, &refused)
+	if !refused.IsError || len(refused.Content) != 1 || !strings.Contains(refused.Content[0].Text, "route is outside the read-only key scope") {
+		t.Fatalf("read-only key write was not refused by the API: %+v", refused)
+	}
+	if after := countAttestations(); after != attestationsBefore {
+		t.Fatalf("read-only key write changed attestations: %d -> %d", attestationsBefore, after)
 	}
 }
