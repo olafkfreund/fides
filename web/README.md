@@ -92,7 +92,7 @@ Add the following configuration to your `claude_desktop_config.json` (located at
 * `list_environments`: List runtime environment snapshots, active services, and drifts.
 * `list_policies`: Fetch compliance policies and JQ release gate rules.
 * `check_compliance`: Query policies compliance validation status for a specific artifact signature SHA256.
-* `create_flow`: Converse with LLM to register new pipeline flow streams.
+* `create_flow`: Register a flow; needs an Admin credential, so `fides-mcp` refuses it (use the portal's Create flow).
 * `create_trail` / `report_artifact` / `report_attestation`: Programmatic inputs to register pipeline activities and evidence.
 
 ## Web Portal Tour

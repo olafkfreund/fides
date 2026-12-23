@@ -16,6 +16,7 @@ import (
 	_ "github.com/lib/pq"
 
 	"fides/pkg/auth"
+	"fides/pkg/db"
 )
 
 // Archiving an environment must take it out of the coverage denominator and
@@ -169,9 +170,8 @@ func TestRecreatingAnArchivedEnvironmentUnarchivesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { pool.Close() })
-	schema, _ := os.ReadFile(filepath.Join("..", "..", "schema.sql"))
-	if _, err := pool.Exec(string(schema)); err != nil {
-		t.Fatalf("schema: %v", err)
+	if err := db.Migrate(context.Background(), pool); err != nil {
+		t.Fatalf("migrate: %v", err)
 	}
 
 	org, env := uuid.New(), uuid.New()

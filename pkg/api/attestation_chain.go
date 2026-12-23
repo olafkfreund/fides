@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"fides/pkg/db"
 	"fides/pkg/events"
 	"fides/pkg/ledger"
 	"fides/pkg/models"
@@ -37,20 +36,9 @@ type attestationEvidence struct {
 // appendAttestation serializes chain appends for a trail. Ordinary ingestion
 // supplies ingestOrg to store its signing fields and optionally enqueue its event.
 func (s *Server) appendAttestation(ctx context.Context, att *models.Attestation, ingestOrg *uuid.UUID, inputs attestationEvidence) error {
-	if q, ok := db.QuerierFromContext(ctx); ok {
-		if tx, ok := q.(*sql.Tx); ok {
-			return insertAttestation(ctx, tx, att, ingestOrg, inputs)
-		}
-	}
-	tx, err := db.BeginTx(ctx, s.DB, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := insertAttestation(ctx, tx, att, ingestOrg, inputs); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		return insertAttestation(ctx, tx, att, ingestOrg, inputs)
+	})
 }
 
 func insertAttestation(ctx context.Context, tx *sql.Tx, att *models.Attestation, ingestOrg *uuid.UUID, inputs attestationEvidence) error {
@@ -125,6 +113,21 @@ func insertAttestation(ctx context.Context, tx *sql.Tx, att *models.Attestation,
 			"attestation_type": att.TypeName,
 			"compliant":        att.IsCompliant,
 		}); err != nil {
+			return err
+		}
+	}
+
+	// Every producer writes through here, so every attestation refreshes the
+	// fides/gate status, atomically with the row (#574).
+	if os.Getenv("FIDES_EVENTS_ENABLED") == "true" {
+		var org uuid.UUID
+		if ingestOrg != nil {
+			org = *ingestOrg
+		} else if err := tx.QueryRowContext(ctx,
+			`SELECT f.org_id FROM trails t JOIN flows f ON f.id = t.flow_id WHERE t.id = $1`, att.TrailID).Scan(&org); err != nil {
+			return err
+		}
+		if err := enqueueTrailChanged(ctx, tx, org, att.TrailID, "attestation"); err != nil {
 			return err
 		}
 	}

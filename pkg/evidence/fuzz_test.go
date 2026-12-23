@@ -52,6 +52,17 @@ func FuzzParseTrivy(f *testing.F) {
 	}, ParseTrivy)
 }
 
+func FuzzParseGrype(f *testing.F) {
+	fuzzParser(f, []string{
+		`{"matches":[{"vulnerability":{"id":"CVE-1","severity":"High","fix":{"versions":["1.0"]},"cvss":[{"metrics":{"baseScore":7.5}}]},"relatedVulnerabilities":[{"id":"GHSA-1"}],"artifact":{"name":"a","version":"0.9","purl":"pkg:npm/a@0.9"}}]}`,
+		`{"matches":[]}`,
+		`{"matches":null}`,
+		`{"matches":[{}]}`,
+		`{`,
+		``,
+	}, ParseGrype)
+}
+
 func FuzzParseSnyk(f *testing.F) {
 	fuzzParser(f, []string{
 		`{"vulnerabilities":[{"id":"SNYK-1","severity":"critical"}]}`,

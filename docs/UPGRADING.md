@@ -15,6 +15,219 @@ that can bite an existing deployment get written down.
   `osv-vulnerabilities.storage.googleapis.com`, temporary disk for each zip and
   database growth. See [setup](setup.md#vulnerability-feeds-optional).
 
+## Gate verdict commit status
+
+- **A second commit status, `fides/gate`.** With a git provider configured and
+  `FIDES_EVENTS_ENABLED=true`, Fides now also posts `fides/gate` on each
+  trail's commit. It is the change-gate verdict of the commit: it passes only
+  when the newest trail of every flow that recorded the same repository and
+  commit passes the change gate (every active control met by compliant
+  evidence or waived, and a human approval). Otherwise it fails, and its
+  description names the failed controls, the controls missing evidence and
+  the trails without a human approval.
+- **`fides/compliance` is unchanged, and will be retired.** It still reports
+  the result of the latest attestation event, which is not the trail's
+  verdict: a passing attestation after a failing one turns it green. A later
+  release retires it. Move branch protection and merge rules to require
+  `fides/gate` once one of your commits shows it.
+- **Every flow on the commit counts.** A pipeline that records the same
+  commit but should not gate merges (a nightly scan, say) must not set
+  `git_commit` on its trails, or must pass the gate. A re-run of a flow
+  replaces that flow's earlier trail for the commit.
+- **One tenant per repository.** Each Fides tenant computes `fides/gate` from
+  its own trails and posts it with its own provider token, and the provider
+  keeps whichever post came last. Connect a repository to one tenant only:
+  two tenants posting to the same repository and commit overwrite each
+  other's verdict.
+- **Refresh.** The status is recomputed on every attestation, every recorded
+  approval and every new trail with a commit on any of the commit's trails. Creating a waiver or
+  editing a control refreshes it only on the next attestation or approval.
+- **New `trail.changed` event.** Each attestation, approval and trail created
+  with a commit commits one.
+  Webhooks subscribed to all event types and the Splunk/OTLP forwarders
+  receive it.
+- **Switch off.** `FIDES_GITSTATUS_GATE=false` stops `fides/gate` posts.
+  Switch branch protection back to `fides/compliance` first: commits that
+  require `fides/gate` would otherwise wait for it forever.
+
+## Admission: positive evidence and digest pinning
+
+Two new admission checks (#575):
+
+- **No evidence.** A registered image whose trail has no attestations, or
+  that has no trail, fails. Before, it was admitted as compliant.
+- **Unpinned.** An image reference that is not `<name>@sha256:<64 hex>`
+  fails. Before, it was admitted with a warning, even in enforce mode.
+
+Nothing is denied on upgrade. The new setting `FIDES_ADMISSION_STRICT`
+decides what the new checks do, next to `FIDES_ADMISSION_MODE`:
+
+- `audit` (the default; also unset, empty or an unknown value): the new
+  checks only warn and log a would-deny. The old checks (shadow,
+  non-compliant) behave as before.
+- `enforce`: in enforce mode the new checks deny too.
+- `off`: the new checks are skipped, as before this release. They are not
+  counted either, so zero counts mean nothing under `off`.
+
+Audit mode never denies, whatever `FIDES_ADMISSION_STRICT` says.
+
+To switch on:
+
+1. Upgrade and leave `FIDES_ADMISSION_STRICT` unset.
+2. Count would-denies per namespace from the server log lines
+   (`admission: would-deny check=… namespace="…"`), with the query in
+   [Kubernetes admission webhook](features.md#28-kubernetes-admission-webhook).
+   The `fides_admission_would_deny_total` counter is labelled by check only,
+   so it shows the overall trend but cannot be filtered by namespace.
+   Pin the images that show up by digest, and record evidence for them.
+3. When the gated namespaces show no would-denies, set
+   `FIDES_ADMISSION_STRICT=enforce` and roll the server out.
+
+To roll back, set `FIDES_ADMISSION_STRICT=audit` (or `off`) and roll the
+server out again. Nothing is stored, so there is nothing to undo.
+
+## Scanner payloads carry `vulnerabilities[]`
+
+- **New payload key.** `fides attest trivy|snyk|sarif` (and the new
+  `fides attest grype`) now add `vulnerabilities[]` to the payload: every
+  finding at every severity. `format`, `compliant`, `summary` and
+  `findings[]` are byte-identical to before, so jq rules that read those
+  keys are unaffected.
+- **Strict schemas: update first.** The server validates an attestation
+  JSON Schema against the whole payload. A schema on `trivy`, `snyk` or
+  `sarif` that sets `additionalProperties: false` turns a clean scan
+  non-compliant once the key appears. Allow `vulnerabilities` in the schema
+  before upgrading the CLI, or pin the previous CLI until you have.
+- **1 MiB schema limit.** On a type with a schema, a payload over 1 MiB
+  fails validation (`schema_work_limit`). Large scans grow by about 200
+  bytes per finding; if yours would cross the limit, pin the previous CLI
+  until the schema is dropped or the scan is split.
+- **Whole-object jq rules.** A rule that tests `keys` or `length` of the
+  whole payload sees one more key.
+
+## Strict attestation schemas
+
+A new tenant setting, `strict_attestation_schemas`, makes unchecked evidence
+fail (#572). It is off by default, and nothing changes until an Admin turns
+it on.
+
+- **What it does.** With the setting on, an attestation reported through
+  `POST /api/v1/attestations` whose type has neither a JSON Schema nor jq
+  rules is stored non-compliant, with the validation error
+  `schema_missing`. Today such evidence counts as compliant, even a
+  `fides attest junit` payload that says `"compliant": false`.
+- **Read the report first.** Run `fides attestation-type schemaless`, or
+  call `GET /api/v1/attestation-types/schemaless`. For each listed type,
+  register a JSON Schema or a jq rule. The rule `.compliant == true` covers
+  the CLI's normalized `junit`, `trivy` and `snyk` payloads.
+- **The report lists candidates, not a prediction.** Its trails are those
+  on which the type is met today. Its controls are those that require the
+  type, but a control that is waived, or already failing or missing
+  another type, does not change verdict.
+- **Turn it on** with `POST /api/v1/tenant/attestation-settings` and the
+  body `{"strict_attestation_schemas": true}` (Admin). Turn it off the
+  same way with `false`.
+- **Upgrade every ingest replica first.** A replica still on an older
+  release ignores the setting.
+- **New attestations only.** Stored verdicts are never rewritten. A trail
+  keeps passing on old evidence until a new attestation of that type lands
+  on it. An ingest already in flight when the setting changes may still
+  record under the old value.
+- **Exempt types.** Server-written types and `code.authorship` (which has
+  its own built-in check) are never affected. The report may list
+  `slsa-provenance` rows written by `fides attest fetch`, which the setting
+  never changes.
+- **Rolling back.** The stored setting survives a rollback, and a later
+  roll-forward applies it again. Clear it before rolling back if it must
+  stay off.
+
+## fides-mcp is read-only by default
+
+- **Write tools need an opt-in.** `fides-mcp` now lists and runs only read
+  tools unless you set `FIDES_MCP_WRITE=true` (or pass `--write`).
+  `--read-only=false` and `FIDES_MCP_READ_ONLY=false` no longer enable
+  writes. To turn writes on, remove `--read-only` from `args` and unset
+  `FIDES_MCP_READ_ONLY`, which still win, and prefer the env variable over
+  `--write`.
+- **Service-account keys only.** `fides-mcp` refuses to start when
+  `FIDES_API_TOKEN` does not start with `fides_`, which catches the
+  server's static token, the one that acts as Admin. This is a prefix check,
+  not credential validation: a static token that happens to start with
+  `fides_` passes it, and an API without this release still treats it as
+  Admin. Issue a read-only Viewer key for reads, or a Writer key for write
+  mode (see [mcp-server.md](mcp-server.md)). The CLI and CI keep using the
+  static token unchanged.
+- **Never Admin through `fides-mcp`.** The API treats an Admin credential
+  presented by `fides-mcp` as Writer, and never lets it record approvals on
+  someone's behalf. So `create_flow` returns 403: create flows in the
+  portal (**Create flow**) or with `POST /api/v1/flows` and an Admin
+  credential.
+- **Order.** The Writer cap lives in the API: a new `fides-mcp` against an
+  older API keeps the key's full role. Upgrade the API first, then
+  `fides-mcp`. Roll back `fides-mcp` first, then the API. Before running an
+  older `fides-mcp`, remove `--write` (the old binary exits on an unknown
+  flag); it starts in write mode again, so add `--read-only` to keep reads
+  only.
+
+## Artifacts stay on their trail
+
+- A digest bound to one trail and reported into another now gets `409` with the bound trail's id, and nothing changes.
+- Same-trail re-reports and replays are unchanged, and a report without `--trail` no longer clears the binding.
+- A pipeline that rebuilds identical bytes on a new commit (see `docs/ci-provenance.md`, "stable across content-identical rebuilds") should skip the report, or attest against the trail named in the `409`.
+- Bindings moved before this release are not detected.
+
+## Impact and CRA incident scope
+
+- **Running environments only (#579).** `fides impact`, `GET /api/v1/impact`
+  and the CRA incident report (`GET /api/v1/reports/cra-incidents`) now list
+  only environments whose latest snapshot contains the artifact. Archived
+  environments are excluded. Results may shrink, and that is the fix.
+- **`since` changed meaning.** It is now the first sighting of the runtime
+  digest in that environment.
+- **`snapshot_at` is new.** It is the time of the environment's latest report.
+
+## Reserved attestation types
+
+`POST /api/v1/attestations` now refuses five attestation types with
+`403 Forbidden`, for every caller, Admin included (#569). Only the server
+writes them, from data it checks itself. Before this, a Writer key could
+post them with any payload, and gates and audit packs counted them as
+server evidence, so a forged `segregation-of-duties` verdict passed the
+change gate.
+
+| Type | How it is recorded instead |
+|---|---|
+| `segregation-of-duties` | Computed on each `POST /api/v1/trails/{id}/approvals` and change-gate call |
+| `flag.changed` | `POST /api/v1/flags/changed` (`fides flag record`) |
+| `branch-protection` | `POST /api/v1/verify-branch-protection` (`fides attest branch-protection`) |
+| `servicenow-change` | Recorded by the ServiceNow change integration |
+| `cra.submission` | Recorded when a CRA filing is submitted |
+
+A report with an empty `type_name` whose `name` is one of these types is
+refused too, because the ServiceNow GRC sink matches controls on the name
+when the type is empty.
+
+`slsa-provenance` is not reserved: `fides attest slsa` still posts it.
+
+Existing rows are not changed. To find v2 ledger rows of these types that
+came through the ingest API rather than from the server, run:
+
+```sql
+SELECT id, trail_id, type_name, created_at
+FROM attestations
+WHERE type_name IN ('segregation-of-duties','flag.changed','servicenow-change','branch-protection','cra.submission')
+  AND evidence_inputs IS NOT NULL
+  AND jsonb_typeof(evidence_inputs->'signed_by') = 'string';
+```
+
+Only v2 rows can be classified this way: rows written before ledger v2
+(`evidence_inputs IS NULL`) do not record where they came from.
+
+LLM assessments now record the provider and model that actually ran
+(`ollama`, `llamacpp`, `gemini`), instead of `local`/`llama3` for every
+assessment. llama.cpp's model is recorded as `unspecified`, and a model
+name longer than 100 characters is cut to fit the column.
+
 ## Admission webhook
 
 - **Enforce mode now denies when the tenant is missing.** With
