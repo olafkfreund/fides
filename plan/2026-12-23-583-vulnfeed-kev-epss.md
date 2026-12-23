@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 583
 spec: spec/2026-12-23-583-vulnfeed-kev-epss.md
 tiers:
