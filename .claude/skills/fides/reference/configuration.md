@@ -105,6 +105,9 @@ and scored AI audit reports.
 | Variable | Purpose |
 |---|---|
 | `FIDES_EVENTS_ENABLED` | Turn on the outbox/dispatcher that drives sinks: webhooks, GitHub/GitLab commit-status, ServiceNow ITOM+CMDB, Slack |
+| `FIDES_VULN_FEEDS` | Public vulnerability feeds (CISA KEV, FIRST EPSS) into global tables: `off` (default), `download` (HTTPS, public files only) or `import` (air-gapped, reads `FIDES_VULN_FEEDS_DIR`). Independent of `FIDES_EVENTS_ENABLED` |
+| `FIDES_VULN_FEEDS_DIR` | Directory holding `known_exploited_vulnerabilities.json` and `epss_scores-current.csv.gz`; required for `import` |
+| `FIDES_VULN_FEEDS_INTERVAL` | Go duration between feed imports (default `24h`) |
 
 Integration *connections* (ServiceNow, Git providers, webhooks, Slack) are configured
 via the CLI (`fides servicenow|git-provider|webhook|slack config`), storing credentials

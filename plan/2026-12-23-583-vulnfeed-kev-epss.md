@@ -512,9 +512,42 @@ Decisions (spec D1–D11):
 
 ## Deviations
 
-None yet.
+- Step 3: the shared transaction (pre-check, `afterPrecheck` hook, advisory lock, re-check, `DELETE`, `COPY`, state upsert, commit) is one helper, `replaceFeed`, in `pkg/vulnfeed/feed.go`. `ImportKEV` and `ImportEPSS` call it instead of each repeating the sequence. The behaviour is the step 3 sequence unchanged, and no file outside `files:` was added.
+- Step 3 red: rather than writing stubs, the finished code was run with the re-check under the lock (sequence step 5) removed. That is the same red the plan describes, and the code was restored before the green run.
+- Step 4 check: `go build ./cmd/server` writes a `server` binary into the repo root, so the check used `go build -o /dev/null ./cmd/server`. The stray binary was deleted.
+- Step 7 gosec: gosec flagged G202 on the `DELETE FROM` built with `pq.QuoteIdentifier(table)` in `replaceFeed`. The plan had only anticipated G304. Fixed with `// #nosec G202 -- table is a package constant (kev_entries or epss_scores), quoted`, the repo's existing nosec style.
+- Step 7 smoke:
+  - The feed tables were emptied before the import run, so the run started clean (scratch database only).
+  - The plan's EPSS smoke fixture uses `score_date:2026-12-23T12:00:20Z`, which matched the live file's revision that day. The first download run therefore logged EPSS as `unchanged`.
+  - `DELETE FROM vuln_feed_state WHERE feed='epss'` was run and download was run again, so the real EPSS file was imported.
 
 ## Evidence
+
+- 1 red: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/db -run TestVulnFeedGrantsIntegration` → `FAIL: vuln_feeds_integration_test.go:30: want exactly 1 *_vuln_feeds.sql migration, got 0`
+- 1: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/db -run 'TestVulnFeedGrantsIntegration|TestEveryOrgScopedTable|TestMigrate' -v` → PASS TestMigrateIntegration, TestEveryOrgScopedTableHasAnRLSPolicyIntegration, TestVulnFeedGrantsIntegration; `ok fides/pkg/db`
+- 1: pkg/db/migrations/0035_vuln_feeds.sql
+- 2 red: `go test -count=1 ./pkg/vulnfeed -run 'TestDirOpener|TestHTTPSOpener|TestFromEnv'` → `undefined: DefaultURLs … FAIL fides/pkg/vulnfeed [build failed]`
+- 2: `go test -count=1 ./pkg/vulnfeed -run 'TestDirOpener|TestHTTPSOpener|TestFromEnv' -v` → PASS all three; `ok fides/pkg/vulnfeed`
+- 3 red: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/vulnfeed -run Integration -v` with the re-check under the lock removed → `FAIL TestIntegrationImportKEV/recheck_under_lock: outer import: rev "2026.12.07" n 1 err <nil>, want n=0` and `FAIL TestIntegrationImportEPSS/recheck_under_lock: outer import: n 1 err <nil>, want n=0`
+- 3: `go test -count=1 ./pkg/vulnfeed -run TestParse -v` → PASS TestParseKEV (cap, trailing_garbage, whitespace_past_cap, empty_and_bad_revision), TestParseEPSSHeader, TestParseEPSSBadRows, TestParseEPSSFatal (truncated, checksum, cap, emit), TestParseEPSSEmpty
+- 3: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/vulnfeed -run Integration -v` → PASS TestIntegrationImportKEV and TestIntegrationImportEPSS, each with recheck_under_lock, busy and rejected-import subtests; `ok fides/pkg/vulnfeed`
+- 4: `go test -count=1 -race ./pkg/vulnfeed -run TestRun -v && go build -o /dev/null ./cmd/server` → PASS TestRun; build OK
+- 5 red: `grep -n 'pkg/vulnfeed' .github/workflows/go-build.yml` → exit 1 (no match)
+- 5: `grep -n 'pkg/vulnfeed' .github/workflows/go-build.yml` → `219: … ./cmd/mcp/ ./pkg/vulnfeed/ -run 'Integration|EndToEnd' -v`
+- 6 red: step 6 content assertions → `missing FIDES_VULN_FEEDS in docs/setup.md`, exit 1
+- 6: step 6 content assertions → `O7-OK`; `bash scripts/check-docs-web-parity.sh` → `docs/ and web/ document the same sections.`; `diff docs/setup.md web/setup.md` → no output; `markdownlint-cli2 docs/setup.md web/setup.md .claude/skills/fides/reference/configuration.md` → 0 errors
+- 7: `go build ./... && go vet ./... && go test -p 1 -count=1 ./...` → exit 0, no failing package
+- 7: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -quiet -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high ./...` → exit 0, 0 issues (after the G202 nosec, see Deviations)
+- 7: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 -timeout 30m ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ ./pkg/vulnfeed/ -run 'Integration|EndToEnd'` → ok for all six packages
+- 7: `fides-server` smoke, import mode, as `fides_app` → `vulnfeed: mode=import interval=24h0m0s`, `vulnfeed: kev revision 2026.12.05, 3 rows`, `vulnfeed: epss revision 2026-12-23T12:00:20Z, 2 rows`; RLS enforced
+- 7: `fides-server` smoke, download mode (manual network run) → `vulnfeed: kev revision 2026.12.22, 1863 rows`; after resetting the EPSS state, `vulnfeed: epss revision 2026-12-23T12:00:20Z, 433425 rows` (about 2 s)
+- O1: `go test -count=1 ./pkg/vulnfeed -run TestFromEnv -v` → PASS (unset, off, bogus and import with no dir give ok=false); cmd/server/main.go starts `vulnfeed.Run` only when `FromEnv` reports ok
+- O2: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/vulnfeed -run Integration -v` → PASS; the import-mode smoke logged one line per feed
+- O3: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/vulnfeed -run Integration -v` → PASS, including the recheck_under_lock and busy subtests
+- O4: `go test -count=1 ./pkg/vulnfeed -run TestHTTPSOpener -v` → PASS; the download smoke fetched both live feeds through `outbound.NewHTTPSClient`
+- O5: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/db -run TestVulnFeedGrantsIntegration -v` → PASS
+- O6: `go test -count=1 ./pkg/vulnfeed -run TestParseEPSS -v` → PASS (header, bad rows, fatal, empty)
+- O7: `bash scripts/check-docs-web-parity.sh` plus the step 6 content assertions → `O7-OK`
 
 ## Review triage
 

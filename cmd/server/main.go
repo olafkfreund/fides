@@ -23,6 +23,7 @@ import (
 	"fides/pkg/storage"
 	"fides/pkg/vault"
 	"fides/pkg/version"
+	"fides/pkg/vulnfeed"
 	"fides/pkg/webhooks"
 
 	_ "github.com/lib/pq"
@@ -179,6 +180,7 @@ func main() {
 
 	api.WarnLedgerConfig()
 	api.WarnAdmissionConfig()
+	vulnfeed.WarnVulnFeedConfig()
 
 	// Graceful shutdown on SIGINT/SIGTERM.
 	go func() {
@@ -253,6 +255,12 @@ func main() {
 		// to confirm what is actually live, and a hand-written list drifts. It
 		// had already lost the Slack sink before it lost the GRC one.
 		log.Printf("Event dispatcher enabled (%d sinks: %s)", len(names), strings.Join(names, ", "))
+	}
+
+	// Public vulnerability feeds (KEV, EPSS): off unless FIDES_VULN_FEEDS is
+	// download or import; independent of FIDES_EVENTS_ENABLED. Stops with ctx.
+	if open, every, ok := vulnfeed.FromEnv(); ok {
+		go vulnfeed.Run(ctx, db, open, every, vulnfeed.KEV, vulnfeed.EPSS)
 	}
 
 	<-ctx.Done()
