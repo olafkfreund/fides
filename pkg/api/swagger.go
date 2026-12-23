@@ -517,7 +517,6 @@ const SwaggerJSON = `{
                 },
                 "required": [
                   "org_id",
-                  "trail_id",
                   "sha256",
                   "name"
                 ]
@@ -528,6 +527,9 @@ const SwaggerJSON = `{
         "responses": {
           "201": {
             "description": "Registered"
+          },
+          "409": {
+            "description": "Digest already bound to a different trail (body: \"artifact is bound to trail <id>\"), or registered by another tenant (body: \"artifact could not be registered\")."
           }
         }
       }
