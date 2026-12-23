@@ -128,6 +128,9 @@ func TestReadOnlyServiceAccountKeyIntegration(t *testing.T) {
 		"/api/v1/search/attestations",
 		"/api/v1/controls/coverage",
 		"/api/v1/metrics/deployment-frequency",
+		"/api/v1/exposure",
+		"/api/v1/exposure/coverage",
+		"/api/v1/exposure/packages?purl=pkg:npm/lodash",
 	} {
 		rec := serveMutation(t, f.handler, "GET "+path, "", scoped, http.StatusOK, "")
 		if path == "/api/v1/flows" && (!strings.Contains(rec.Body.String(), f.own["flow"]) || strings.Contains(rec.Body.String(), f.other["flow"])) {

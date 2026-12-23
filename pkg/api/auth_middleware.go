@@ -224,6 +224,9 @@ func readOnlyServiceRoute(r *http.Request) bool {
 		"GET /api/v1/search/attestations",
 		"GET /api/v1/controls/coverage",
 		"GET /api/v1/metrics/deployment-frequency",
+		"GET /api/v1/exposure", // #588: behind get_exposure, get_exposure_coverage, find_package_exposure
+		"GET /api/v1/exposure/coverage",
+		"GET /api/v1/exposure/packages",
 		"GET /api/v1/servicenow/grounding",
 		"POST /api/v1/mcp": // The JSON-RPC dispatcher exposes only the curated reads.
 		return true
