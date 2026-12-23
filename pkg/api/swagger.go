@@ -56,6 +56,151 @@ const SwaggerJSON = `{
     }
   ],
   "paths": {
+    "/exposure": {
+      "get": {
+        "summary": "Open, unsuppressed findings and where they run or ran",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CollectionPage"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "400": {
+            "description": "Invalid parameter"
+          }
+        },
+        "parameters": [
+          {
+            "name": "vuln",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vulnerability id or alias"
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CRITICAL",
+                "HIGH",
+                "MEDIUM",
+                "LOW",
+                "UNKNOWN"
+              ]
+            },
+            "description": "Matches max_severity"
+          },
+          {
+            "name": "kev",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "fixable",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging",
+                "dev"
+              ]
+            }
+          },
+          {
+            "name": "running",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "environment, tier and running hold on one exposure entry"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          }
+        ]
+      }
+    },
+    "/exposure/coverage": {
+      "get": {
+        "summary": "Running digests Fides can and cannot judge, feed revisions and the last match run",
+        "responses": {
+          "200": {
+            "description": "Coverage counts"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/exposure/packages": {
+      "get": {
+        "summary": "Artifacts containing a package, what runs now and what ever ran (VEX does not apply)",
+        "responses": {
+          "200": {
+            "description": "Artifacts, warnings and a truncated flag"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "400": {
+            "description": "Invalid parameter"
+          }
+        },
+        "parameters": [
+          {
+            "name": "purl",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Package URL, with or without a version"
+          },
+          {
+            "name": "below",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Keep components with a lower semantic version"
+          }
+        ]
+      }
+    },
     "/impact": {
       "get": {
         "summary": "Artifacts affected by a CVE and the environments running them now (latest snapshot; archived excluded; VEX not_affected suppressed)",
