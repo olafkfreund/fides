@@ -6,6 +6,9 @@ metadata:
     {{- include "fides.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # Recreate: the approval chain (#571) must never run beside an older server.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ include "fides.name" . }}

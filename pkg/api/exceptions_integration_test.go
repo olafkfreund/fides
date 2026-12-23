@@ -33,6 +33,7 @@ func TestChangeGateHonoursException(t *testing.T) {
 	if _, err := pool.Exec(string(schema)); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
+	applyAttestationValidationMigration(t, pool)
 	mig, _ := os.ReadFile(filepath.Join("..", "..", "pkg", "db", "migrations", "0023_control_exceptions.sql"))
 	if _, err := pool.Exec(string(mig)); err != nil {
 		t.Fatalf("migration 0023: %v", err)
