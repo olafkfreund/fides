@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 592
 intent: intent/2026-12-23-592-exposure-ledger-trail.md
 ---
