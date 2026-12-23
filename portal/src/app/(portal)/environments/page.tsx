@@ -68,11 +68,14 @@ export default function Environments() {
   };
 
   // Lifecycle tier (production|staging|dev, "" clears it). Set explicitly, never inferred.
+  // The PATCH response updates only this row, so paging and the filter stay put.
+  const [tierOverrides, setTierOverrides] = useState<Record<string, string>>({});
+  const tierOf = (e: Env) => tierOverrides[e.id] ?? e.tier ?? "";
   const setTier = async (id: string, tier: string) => {
     setBusy(id);
     try {
-      await api("PATCH", `/api/v1/environments/${id}`, { tier });
-      await load(path);
+      const updated = await api<{ tier: string }>("PATCH", `/api/v1/environments/${id}`, { tier });
+      setTierOverrides((prev) => ({ ...prev, [id]: updated.tier }));
     } catch (x) { setErr(String((x as Error).message || x)); }
     finally { setBusy(""); }
   };
@@ -194,7 +197,7 @@ export default function Environments() {
                     <div>
                       <span className="font-semibold">{e.name}</span>
                       <span className="ml-2"><Chip tone="muted">{runtimeTypeLabel(e.type)}</Chip></span>
-                      {e.tier && <span className="ml-2"><Chip tone={e.tier === "production" ? "gold" : "muted"}>{e.tier}</Chip></span>}
+                      {tierOf(e) && <span className="ml-2"><Chip tone={tierOf(e) === "production" ? "gold" : "muted"}>{tierOf(e)}</Chip></span>}
                       {e.archived && <span className="ml-2"><Chip tone="muted">ARCHIVED</Chip></span>}
                       {e.description && <div className="mt-0.5 text-xs text-muted-foreground">{e.description}</div>}
                     </div>
@@ -202,7 +205,7 @@ export default function Environments() {
                       {!e.archived && <Chip tone={secure ? "ok" : "warn"}>{secure ? "SECURE" : "DRIFT"}</Chip>}
                       <select
                         aria-label="Tier"
-                        value={e.tier ?? ""}
+                        value={tierOf(e)}
                         disabled={busy === e.id}
                         onClick={(ev) => ev.stopPropagation()}
                         onKeyDown={(ev) => ev.stopPropagation()}

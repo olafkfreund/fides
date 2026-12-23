@@ -3907,8 +3907,9 @@ const SwaggerJSON = `{
           "description": { "type": "string" },
           "tier": {
             "type": "string",
-            "enum": ["", "production", "staging", "dev"],
-            "description": "Lifecycle tier, set explicitly and never inferred from type. Empty means unset. On create, omitted, null or empty keeps the stored tier; on PATCH, omitted or null keeps it and empty clears it."
+            "nullable": true,
+            "enum": ["", "production", "staging", "dev", null],
+            "description": "Lifecycle tier, set explicitly and never inferred from type. Empty means unset. On create, omitted, null or empty keeps the stored tier; on PATCH, omitted or null keeps it and empty clears it. Responses always carry a string."
           }
         }
       },
@@ -4058,7 +4059,8 @@ const SwaggerJSON = `{
                 {
                   "properties": {
                     "id": { "type": "string", "format": "uuid" },
-                    "archived": { "type": "boolean", "description": "Included when reading or updating by UUID." }
+                    "archived": { "type": "boolean", "description": "Included when reading or updating by UUID." },
+                    "tier": { "type": "string", "enum": ["", "production", "staging", "dev"], "description": "Always a string; empty means unset." }
                   }
                 }
               ]

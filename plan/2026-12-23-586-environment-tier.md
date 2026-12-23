@@ -348,7 +348,13 @@ This adds an explicit tier. Decisions (spec D1-D10):
 
 ## Post-merge
 
-1. After the next sarc-aws deploy, confirm the migration applied:
+1. Owner check in the portal (needs a browser and an admin login): on the
+   Environments page, set a row's tier to `staging`, reload, and confirm
+   the `staging` chip. Then set it to "no tier", reload, and confirm the
+   chip is gone. Also set a tier on a row reached via Load More and
+   confirm it stays in place with the new chip. (Moved from step 6, codex
+   diff r1 F3.)
+2. After the next sarc-aws deploy, confirm the migration applied:
    `GET /api/v1/environments` returns `"tier": ""` on existing
    environments. Setting real tiers is the owner's call, not part of this
    issue.
@@ -392,6 +398,16 @@ This adds an explicit tier. Decisions (spec D1-D10):
   It needs a seeded admin login and a browser session. Persistence is
   covered at the API level (step 1 case 4: PATCH set/clear, then GET). The
   lead or owner should do the browser check before merge.
+  Superseded: moved to Post-merge 1 as an owner check (codex diff r1 F3).
+- codex diff r1 F1: `EnvironmentFields.tier` (the request schema) is now
+  `nullable` with `null` in its enum, matching D7. The `Environment`
+  response adds a non-null `tier` string through its `allOf`, which narrows
+  it back. `TestOpenAPIEnvironmentTier` asserts both.
+- codex diff r1 F2: the portal's `setTier` no longer reloads the list,
+  which reset paging and could apply a stale filter. It keeps a per-row
+  override from the PATCH response (`tierOverrides`) inside `page.tsx`.
+  `usePagedList` does not expose `setItems`, and changing the hook would
+  go outside `files:`.
 
 ## Evidence
 
@@ -431,6 +447,11 @@ This adds an explicit tier. Decisions (spec D1-D10):
 - O4: `go test -p 1 -count=1 ./pkg/api/ -run '^TestIntegrationEnvironmentTier$' -v` → PASS (cases 2-3)
 - O5: `go test -count=1 ./pkg/api/ -run TestOpenAPIEnvironmentTier` → ok
 - O5: `bash scripts/check-docs-web-parity.sh` → docs/ and web/ document the same sections.
+- 4 red: `go test -count=1 ./pkg/api/ -run '^TestOpenAPIEnvironmentTier$'` against 5b518d5's swagger.go → FAIL: request tier not nullable/no null in enum; response has no tier string (codex diff r1 F1)
+- 4: `go test -count=1 ./pkg/api/ -run 'TestOpenAPIEnvironmentTier|TestOpenAPIDocumentIsValidJSON|TestSwaggerJSONValid|Documented' -v` → PASS (after codex diff r1 F1)
+- 6: `unset NODE_ENV && npm run build` (with the `--no-save` zod-to-json-schema workaround) → exit 0, `✓ Compiled successfully`, `/environments` prerendered (after codex diff r1 F2)
+- 6: `npx --no-install tsc --noEmit -p .` → exit 0 (after codex diff r1 F2)
+- 6: `npx --no-install eslint 'src/app/(portal)/environments/page.tsx'` → exit 0 (after codex diff r1 F2)
 
 ## Review triage
 
@@ -442,3 +463,7 @@ This adds an explicit tier. Decisions (spec D1-D10):
 - codex r1 F5 Rollback by dropping the column leaves 0035 in schema_migrations => fixed (plan: rollback is code-only; dropping the column is explicitly ruled out)
 - codex r1 F6 CLI and portal need behavioural checks => fixed (plan: TestEnvTierCommands with httptest plus a dispatch smoke check; a successful dev write in case 4; portal manual change-and-reload check, since the portal has no test framework)
 - codex r1 F7 O5 checks pass without the docs => fixed (plan: TestOpenAPIEnvironmentTier asserts the enum and description; a grep asserts both CLI-reference rows in docs/ and web/)
+- codex-diff r1: 3 findings
+- codex-diff r1 F1 OpenAPI tier request schema rejects JSON null although D7 accepts it => fixed (plan: EnvironmentFields.tier nullable with null in enum; Environment response narrows tier to a non-null string; TestOpenAPIEnvironmentTier covers both)
+- codex-diff r1 F2 Portal tier update reloads the list, losing Load More pages and racing the filter => fixed (plan: setTier applies the PATCH response as a per-row override and no longer reloads)
+- codex-diff r1 F3 Pre-merge portal set-and-clear browser check not done => rejected: needs a browser and admin login; moved to Post-merge 1 as an owner check
