@@ -82,20 +82,25 @@ sign-off weak evidence.
 
 ## Open questions
 
-1. **How does a SARC user authenticate to Fides?**
-   - (a) SARC forwards the user's OIDC ID token from the shared IdP, and Fides
-     verifies it. No Fides login is needed.
-   - (b) The user signs in to Fides, and SARC redirects them to a Fides approval
-     page.
-   - (c) Delegation stays, but delegated approvals never count as human.
-2. **Where does the chain live?**
-   - (a) As a server-written `approval` attestation in the existing per-trail
-     chain.
-   - (b) As a hash chain on the approvals table itself.
-3. **Which digests does an approval cover?**
-   - (a) Every artifact on the trail at the time of approval.
-   - (b) A digest list the caller sends, checked against the trail.
-4. **Does a deployer have to be human?** The recommendation is no: a CI
-   deployer is usually a service identity.
-5. **Withdrawal.** Should an approver be able to revoke their sign-off, as a
-   new entry?
+All resolved by the owner on 2026-12-23 (the lead's recommendations). The spec
+carries them as D1–D6.
+
+1. **How does a SARC user authenticate to Fides?** Resolved: (c) plus (b).
+   No OIDC verifier is added. Delegated (`on_behalf_of`) approvals are still
+   recorded, but once the switch is on they never count as the human
+   approval. A human counts only when the request comes from a real Fides
+   login session. SARC users approve in the Fides portal with their own
+   login.
+2. **Where does the chain live?** Resolved: (b), a hash chain on the
+   approvals table itself, so attestation-based verdicts never change. The
+   table becomes append-only.
+3. **Which digests does an approval cover?** Resolved: (a), every artifact
+   bound to the trail when the approval is recorded. The gate counts an
+   approval only if it covers every artifact the trail has now.
+4. **Does a deployer have to be human?** Resolved: no. Deployer rows never
+   count as the human approval.
+5. **Withdrawal.** Resolved: yes, as a new `revoke` entry by the same
+   identity. The latest entry per approver wins.
+6. **Switch.** `FIDES_REQUIRE_HUMAN_APPROVAL`, default off, controls the
+   counting rules. The append-only chain and the digest recording apply
+   always. Old rows are kept, marked unchained, and stay in the audit pack.
