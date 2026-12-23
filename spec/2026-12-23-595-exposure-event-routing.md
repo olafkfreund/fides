@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 595
 intent: intent/2026-12-23-595-exposure-event-routing.md
 ---
