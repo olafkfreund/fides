@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 585
 intent: intent/2026-12-23-585-exposure-match-job.md
 ---
