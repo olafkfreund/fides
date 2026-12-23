@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 589
 intent: intent/2026-12-23-589-remediation-slas.md
 ---
