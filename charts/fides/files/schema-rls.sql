@@ -78,7 +78,8 @@ DECLARE
     'service_owners',
     'trail_anchors',
     'training_records',
-    'vex_statements'
+    'vex_statements',
+    'exposure_state'
   ];
   -- NOTE: integration_events is deliberately NOT in this list. It is a system
   -- outbox that the background events dispatcher drains across ALL tenants on a

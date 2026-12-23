@@ -253,6 +253,26 @@ that already succeeded when another target failed in the same attempt.
 Receivers can deduplicate per destination using the stable delivery or event
 identifier.
 
+### Exposure events
+
+With `FIDES_EXPOSURE_MATCH_ENABLED=true` and the vulnerability feeds on, a job
+matches each tenant's SBOM components against the local OSV data and, together
+with scanner findings and VEX statements, tracks which vulnerable packages are
+running: one episode per environment, service, vulnerability and package. It
+queues an event only when an episode changes:
+
+| Event | When |
+|---|---|
+| `exposure.opened` | A vulnerable package starts running |
+| `exposure.kev_listed` | A running one is in the CISA KEV catalog (once per episode) |
+| `exposure.closed` | It stops running, or is no longer found vulnerable |
+
+The payload holds `exposure_id`, `environment_id`, `environment` (its name),
+`tier` (`production`, `staging`, `dev` or empty), `service`, `vuln_id`,
+`package`, `artifact_sha256`, `kev`, `at` (when the transition happened),
+`opened_at` and, on close, `closed_at`. An episode is not closed while its service runs an artifact Fides
+cannot judge (no digest, or neither an SBOM nor findings).
+
 ## 13. Other integration config (CLI)
 
 ```bash
