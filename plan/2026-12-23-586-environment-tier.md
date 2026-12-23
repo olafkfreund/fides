@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 586
 spec: spec/2026-12-23-586-environment-tier.md
 tiers:
