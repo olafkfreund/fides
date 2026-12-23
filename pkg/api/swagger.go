@@ -58,7 +58,7 @@ const SwaggerJSON = `{
   "paths": {
     "/impact": {
       "get": {
-        "summary": "Artifacts + running environments affected by a CVE (VEX not_affected suppressed)",
+        "summary": "Artifacts affected by a CVE and the environments running them now (latest snapshot; archived excluded; VEX not_affected suppressed)",
         "parameters": [
           {
             "name": "cve",
@@ -71,7 +71,7 @@ const SwaggerJSON = `{
         ],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Affected artifacts, each with its running environments; every environment entry has environment, type, runtime_digest, since (first seen in this environment), and snapshot_at (the environment's latest report)."
           }
         }
       }
@@ -517,7 +517,6 @@ const SwaggerJSON = `{
                 },
                 "required": [
                   "org_id",
-                  "trail_id",
                   "sha256",
                   "name"
                 ]
@@ -528,6 +527,9 @@ const SwaggerJSON = `{
         "responses": {
           "201": {
             "description": "Registered"
+          },
+          "409": {
+            "description": "Digest already bound to a different trail (body: \"artifact is bound to trail <id>\"), or registered by another tenant (body: \"artifact could not be registered\")."
           }
         }
       }
@@ -599,6 +601,9 @@ const SwaggerJSON = `{
                 }
               }
             }
+          },
+          "403": {
+            "description": "The type_name is reserved for the server: segregation-of-duties, flag.changed, servicenow-change, branch-protection, cra.submission"
           }
         }
       }
