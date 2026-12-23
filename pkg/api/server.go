@@ -152,6 +152,8 @@ func (s *Server) Routes() http.Handler {
 	// Slack notification settings
 	mux.HandleFunc("GET /api/v1/tenant/slack", s.handleGetSlack)
 	mux.HandleFunc("POST /api/v1/tenant/slack", withMutationRole(auth.RoleAdmin, s.handleSaveSlack))
+	mux.HandleFunc("GET /api/v1/tenant/attestation-settings", s.handleGetAttestationSettings)
+	mux.HandleFunc("POST /api/v1/tenant/attestation-settings", withMutationRole(auth.RoleAdmin, s.handleSaveAttestationSettings))
 
 	// Logical environments (aggregate physical environments)
 	mux.HandleFunc("GET /api/v1/logical-environments", s.handleListLogicalEnv)
@@ -192,6 +194,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/attestation-types/{id}", s.handleGetAttestationType)
 	mux.HandleFunc("PATCH /api/v1/attestation-types/{id}", withMutationRole(auth.RoleAdmin, s.handlePatchAttestationType))
 	mux.HandleFunc("DELETE /api/v1/attestation-types/{id}", withMutationRole(auth.RoleAdmin, s.handleDeleteAttestationType))
+	mux.HandleFunc("GET /api/v1/attestation-types/schemaless", s.handleSchemalessReport)
 
 	// Attestation API
 	mux.HandleFunc("POST /api/v1/attestations", withMutationRole(auth.RoleWriter, s.handleReportAttestation))

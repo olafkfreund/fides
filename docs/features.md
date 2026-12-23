@@ -42,6 +42,11 @@ attestation's validation errors. The submitted payload is recorded separately.
 Use local references within the schema document and Go-compatible regular
 expressions in `pattern` and `patternProperties`.
 
+A type with neither a schema nor jq rules counts as compliant, unless an
+administrator turns on the tenant setting `strict_attestation_schemas`.
+Read `fides attestation-type schemaless` first; `docs/UPGRADING.md`
+describes the switch.
+
 `fides attest sbom` auto-detects CycloneDX vs SPDX JSON and additionally
 persists a row per component (name, version, purl, licenses), linked to the
 artifact — so you can search across every SBOM ever attested:
