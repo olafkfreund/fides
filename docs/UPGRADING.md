@@ -7,6 +7,25 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Scanner payloads carry `vulnerabilities[]`
+
+- **New payload key.** `fides attest trivy|snyk|sarif` (and the new
+  `fides attest grype`) now add `vulnerabilities[]` to the payload: every
+  finding at every severity. `format`, `compliant`, `summary` and
+  `findings[]` are byte-identical to before, so jq rules that read those
+  keys are unaffected.
+- **Strict schemas: update first.** The server validates an attestation
+  JSON Schema against the whole payload. A schema on `trivy`, `snyk` or
+  `sarif` that sets `additionalProperties: false` turns a clean scan
+  non-compliant once the key appears. Allow `vulnerabilities` in the schema
+  before upgrading the CLI, or pin the previous CLI until you have.
+- **1 MiB schema limit.** On a type with a schema, a payload over 1 MiB
+  fails validation (`schema_work_limit`). Large scans grow by about 200
+  bytes per finding; if yours would cross the limit, pin the previous CLI
+  until the schema is dropped or the scan is split.
+- **Whole-object jq rules.** A rule that tests `keys` or `length` of the
+  whole payload sees one more key.
+
 ## Strict attestation schemas
 
 A new tenant setting, `strict_attestation_schemas`, makes unchecked evidence

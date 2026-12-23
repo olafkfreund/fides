@@ -16,10 +16,10 @@ import (
 var cveRe = regexp.MustCompile(`CVE-\d{4}-\d{4,}`)
 
 // vulnScanTypes are the attestation type_names whose payloads carry CVE findings.
-var vulnScanTypes = map[string]bool{"trivy": true, "snyk": true, "sarif": true}
+var vulnScanTypes = map[string]bool{"trivy": true, "snyk": true, "sarif": true, "grype": true}
 
 // persistVulnerabilities extracts CVE IDs from a vulnerability-scan attestation
-// payload (trivy/snyk/sarif, see pkg/evidence) and stores them linked to the
+// payload (trivy/snyk/sarif/grype, see pkg/evidence) and stores them linked to the
 // artifact, powering the CVE->environment impact query. CVEs otherwise live
 // only as findings[] strings in the payload. Reports without that shape are
 // still retained as attestations.
@@ -244,7 +244,7 @@ func derefStr(s *string) string {
 }
 
 // handleBackfillVulnerabilities re-extracts CVE IDs from the org's existing
-// vulnerability-scan attestations (trivy/snyk/sarif) into artifact_vulnerabilities,
+// vulnerability-scan attestations (trivy/snyk/sarif/grype) into artifact_vulnerabilities,
 // so `fides impact` and the CRA report reflect scans recorded before CVE
 // extraction shipped (#294/#303). Idempotent — persistVulnerabilities uses
 // ON CONFLICT DO NOTHING, so re-running is safe. Admin-scoped.
@@ -269,7 +269,7 @@ func (s *Server) handleBackfillVulnerabilities(w http.ResponseWriter, r *http.Re
 		 FROM attestations a
 		 JOIN trails tr ON tr.id = a.trail_id
 		 JOIN flows f ON f.id = tr.flow_id
-		 WHERE f.org_id = $1 AND a.type_name IN ('trivy','snyk','sarif') AND a.artifact_sha256 IS NOT NULL`, p.OrgID)
+		 WHERE f.org_id = $1 AND a.type_name IN ('trivy','snyk','sarif','grype') AND a.artifact_sha256 IS NOT NULL`, p.OrgID)
 	if err != nil {
 		internalError(w, err)
 		return
