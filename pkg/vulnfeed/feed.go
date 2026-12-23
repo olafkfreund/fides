@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"fides/internal/outbound"
@@ -184,6 +185,9 @@ func storedRevision(ctx context.Context, q interface {
 	return rev, err
 }
 
+// cveID matches CVE-YYYY-NNNN... (at most 28 characters, within VARCHAR(32)).
+var cveID = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,19}$`)
+
 func validRevision(rev string) error {
 	if rev == "" || len(rev) > 128 {
 		return fmt.Errorf("vulnfeed: revision must be 1-128 characters, got %d", len(rev))
@@ -200,9 +204,11 @@ func replaceFeed(ctx context.Context, db *sql.DB, feed, revision, table string, 
 	if err := validRevision(revision); err != nil {
 		return 0, err
 	}
-	if stored, err := storedRevision(ctx, db, feed); err != nil {
+	pre, err := storedRevision(ctx, db, feed)
+	if err != nil {
 		return 0, err
-	} else if stored == revision {
+	}
+	if pre == revision {
 		return 0, nil
 	}
 	if afterPrecheck != nil {
@@ -221,11 +227,16 @@ func replaceFeed(ctx context.Context, db *sql.DB, feed, revision, table string, 
 	if !locked {
 		return 0, ErrBusy
 	}
-	// Another replica may have committed this revision since the pre-check.
+	// Another replica may have committed since the pre-check: the same
+	// revision means nothing to do; a different one means our file may be
+	// older, so back off rather than overwrite it (revisions are opaque, not
+	// ordered). The next tick re-reads the feed.
 	if stored, err := storedRevision(ctx, tx, feed); err != nil {
 		return 0, err
 	} else if stored == revision {
 		return 0, nil
+	} else if stored != pre {
+		return 0, fmt.Errorf("%w: feed changed to another revision during the import", ErrBusy)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM `+pq.QuoteIdentifier(table)); err != nil { // #nosec G202 -- table is a package constant (kev_entries or epss_scores), quoted
 		return 0, err

@@ -48,7 +48,12 @@ func parseKEV(r io.Reader) (string, []kevEntry, error) {
 		return "", nil, errors.New("vulnfeed: kev: catalog has no entries")
 	}
 	out := make([]kevEntry, 0, len(doc.Vulnerabilities))
-	for _, v := range doc.Vulnerabilities {
+	for i, v := range doc.Vulnerabilities {
+		// One malformed entry fails the whole catalog: a blank key would
+		// otherwise replace every valid row.
+		if !cveID.MatchString(v.CVE) {
+			return "", nil, fmt.Errorf("vulnfeed: kev: entry %d has no valid cveID", i)
+		}
 		out = append(out, kevEntry{
 			CVE:        v.CVE,
 			Vendor:     truncRunes(v.Vendor, 255),

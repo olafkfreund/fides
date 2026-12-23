@@ -64,6 +64,10 @@ func TestParseKEV(t *testing.T) {
 			`{"catalogVersion":"x","vulnerabilities":[]}`,
 			`{"catalogVersion":"","vulnerabilities":[{"cveID":"CVE-1-1"}]}`,
 			`{"catalogVersion":"` + strings.Repeat("9", 129) + `","vulnerabilities":[{"cveID":"CVE-1-1"}]}`,
+			// codex-diff r1 F1: an entry without a valid CVE must not replace the catalog.
+			`{"catalogVersion":"x","vulnerabilities":[{}]}`,
+			`{"catalogVersion":"x","vulnerabilities":[{"cveID":"CVE-2021-44228"},{"cveID":"  "}]}`,
+			`{"catalogVersion":"x","vulnerabilities":[{"cveID":"not-a-cve"}]}`,
 		} {
 			if _, _, err := parseKEV(strings.NewReader(doc)); err == nil {
 				t.Errorf("%.60s: want error", doc)
@@ -122,6 +126,11 @@ func TestParseEPSSHeader(t *testing.T) {
 		"cve,epss,percentile\n",                    // no comment line
 		"#model_version:v1\ncve,epss,percentile\n", // no score_date
 		"#model_version:v1,score_date:nope\ncve,epss,percentile\n",
+		// codex-diff r1 F3: model_version is required, duplicates are rejected.
+		"#score_date:2026-12-23T00:00:00Z\ncve,epss,percentile\n",
+		"#model_version:,score_date:2026-12-23T00:00:00Z\ncve,epss,percentile\n",
+		"#model_version:v1,score_date:2026-12-23T00:00:00Z,score_date:2026-12-24T00:00:00Z\ncve,epss,percentile\n",
+		"#model_version:v1,model_version:v2,score_date:2026-12-23T00:00:00Z\ncve,epss,percentile\n",
 	} {
 		if _, err := openEPSS(bytes.NewReader(gz(t, head))); err == nil {
 			t.Errorf("%q: want error", head)
@@ -129,6 +138,28 @@ func TestParseEPSSHeader(t *testing.T) {
 	}
 	if _, _, _, _, err := runEPSS(t, gz(t, "#model_version:v1,score_date:2026-12-23T00:00:00Z\ncve,score,pct\nCVE-1-1,0.1,0.1\n"), nil); err == nil {
 		t.Error("wrong CSV header must fail")
+	}
+	// codex-diff r1 F4: one quoted field is not three header columns.
+	if _, _, _, _, err := runEPSS(t, gz(t, "#model_version:v1,score_date:2026-12-23T00:00:00Z\n\"cve,epss,percentile\"\nCVE-2021-44228,0.1,0.1\n"), nil); err == nil {
+		t.Error("quoted single-field header must fail")
+	}
+	// codex-diff r1 F5: a rejected header is not echoed into the error (and so the log).
+	_, _, _, _, err := runEPSS(t, gz(t, "#model_version:v1,score_date:2026-12-23T00:00:00Z\nCVE-2021-44228,0.94358,0.99957\n"), nil)
+	if err == nil || strings.Contains(err.Error(), "CVE-2021-44228") {
+		t.Errorf("missing header: err %v must fail without echoing the record", err)
+	}
+}
+
+// codex-diff r1 F2: an over-long metadata line or record fails before it is
+// split into fields, so a malformed file cannot balloon memory.
+func TestParseEPSSLongLines(t *testing.T) {
+	long := strings.Repeat(",", maxEPSSLine+10)
+	if _, err := openEPSS(bytes.NewReader(gz(t, "#model_version:v1,score_date:2026-12-23T00:00:00Z"+long+"\ncve,epss,percentile\n"))); err == nil {
+		t.Error("over-long metadata line must fail")
+	}
+	_, _, _, _, err := runEPSS(t, gz(t, epssHeader+goodRows(200)+"CVE-2024-1"+long+"\n"+goodRows(10)), nil)
+	if err == nil || errors.Is(err, ErrTooManyBadRows) {
+		t.Errorf("over-long record: err %v, want a fatal error", err)
 	}
 }
 

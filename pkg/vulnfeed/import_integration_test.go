@@ -57,6 +57,17 @@ func count(t *testing.T, conn *sql.DB, table string) int {
 	return n
 }
 
+// rowsDigest is every stored row of table, in key order, so a test can
+// assert the data itself survived (codex-diff r1 F7), not only the count.
+func rowsDigest(t *testing.T, conn *sql.DB, table string) string {
+	t.Helper()
+	var d string
+	if err := conn.QueryRow(`SELECT coalesce(string_agg(x::text, '|' ORDER BY x.cve_id), '') FROM ` + table + ` x`).Scan(&d); err != nil { // #nosec G202 -- fixed table names from the test
+		t.Fatal(err)
+	}
+	return d
+}
+
 // holdLock takes the feed's advisory lock in a transaction until the returned func runs.
 func holdLock(t *testing.T, conn *sql.DB, feed string) func() {
 	t.Helper()
@@ -146,33 +157,70 @@ func TestIntegrationImportKEV(t *testing.T) {
 		}
 	})
 
+	t.Run("different revision committed between the reads", func(t *testing.T) {
+		// codex-diff r1 F6: a stale R2 must not overwrite an R3 committed after its pre-check.
+		newer := t.TempDir()
+		writeKEV(t, newer, "2026.12.30", "CVE-2025-0030")
+		writeKEV(t, dir, "2026.12.29", "CVE-2025-0029")
+		setPrecheckHook(t, func() {
+			afterPrecheck = nil
+			if _, n, err := ImportKEV(ctx, conn, DirOpener(newer)); err != nil || n != 1 {
+				t.Fatalf("inner import: n %d err %v", n, err)
+			}
+		})
+		if _, _, err := ImportKEV(ctx, conn, DirOpener(dir)); !errors.Is(err, ErrBusy) {
+			t.Fatalf("stale import: err %v, want ErrBusy", err)
+		}
+		if got := readState(t, conn, "kev"); got.revision != "2026.12.30" || rowsDigest(t, conn, "kev_entries") == "" ||
+			!strings.Contains(rowsDigest(t, conn, "kev_entries"), "CVE-2025-0030") {
+			t.Fatalf("stale import overwrote the newer revision: %+v", got)
+		}
+		// Back to a known single-row state for the subtests below.
+		writeKEV(t, dir, "2026.12.31", "CVE-2025-0003")
+		if _, n, err := ImportKEV(ctx, conn, DirOpener(dir)); err != nil || n != 1 {
+			t.Fatalf("reset import: n %d err %v", n, err)
+		}
+	})
+
 	t.Run("busy", func(t *testing.T) {
 		before := readState(t, conn, "kev")
+		beforeRows := rowsDigest(t, conn, "kev_entries")
 		writeKEV(t, dir, "2026.12.08", "CVE-2025-0004", "CVE-2025-0005")
 		release := holdLock(t, conn, "kev")
 		defer release()
 		if _, _, err := ImportKEV(ctx, conn, DirOpener(dir)); !errors.Is(err, ErrBusy) {
 			t.Fatalf("err %v, want ErrBusy", err)
 		}
-		if got := readState(t, conn, "kev"); got != before || count(t, conn, "kev_entries") != 1 {
+		if got := readState(t, conn, "kev"); got != before || rowsDigest(t, conn, "kev_entries") != beforeRows {
 			t.Fatalf("busy import wrote: %+v", got)
 		}
 	})
 
 	t.Run("rejected import keeps everything", func(t *testing.T) {
 		before := readState(t, conn, "kev")
-		writeKEV(t, dir, "2026.12.09", "CVE-2025-0006")
-		f, err := os.OpenFile(filepath.Join(dir, KEVFile), os.O_APPEND|os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
+		beforeRows := rowsDigest(t, conn, "kev_entries")
+		garbage := func() {
+			writeKEV(t, dir, "2026.12.09", "CVE-2025-0006")
+			f, err := os.OpenFile(filepath.Join(dir, KEVFile), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.WriteString("garbage")
+			f.Close()
 		}
-		_, _ = f.WriteString("garbage")
-		f.Close()
-		if _, _, err := ImportKEV(ctx, conn, DirOpener(dir)); err == nil {
-			t.Fatal("trailing garbage must fail")
+		noCVE := func() { // codex-diff r1 F1
+			if err := os.WriteFile(filepath.Join(dir, KEVFile), []byte(`{"catalogVersion":"2026.12.10","vulnerabilities":[{}]}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if got := readState(t, conn, "kev"); got != before || count(t, conn, "kev_entries") != 1 {
-			t.Fatalf("rejected import changed state: %+v -> %+v", before, got)
+		for name, write := range map[string]func(){"trailing garbage": garbage, "entry without CVE": noCVE} {
+			write()
+			if _, _, err := ImportKEV(ctx, conn, DirOpener(dir)); err == nil {
+				t.Fatalf("%s: import must fail", name)
+			}
+			if got := readState(t, conn, "kev"); got != before || rowsDigest(t, conn, "kev_entries") != beforeRows {
+				t.Fatalf("%s: rejected import changed state: %+v -> %+v", name, before, got)
+			}
 		}
 	})
 }
@@ -246,21 +294,47 @@ func TestIntegrationImportEPSS(t *testing.T) {
 		}
 	})
 
+	t.Run("different revision committed between the reads", func(t *testing.T) {
+		// codex-diff r1 F6: a stale R2 must not overwrite an R3 committed after its pre-check.
+		newer := t.TempDir()
+		writeEPSS(t, newer, epssFile(t, "2026-12-30T00:00:00Z", "CVE-2025-0030,0.5,0.5\n"))
+		writeEPSS(t, dir, epssFile(t, "2026-12-29T00:00:00Z", "CVE-2025-0029,0.5,0.5\n"))
+		setPrecheckHook(t, func() {
+			afterPrecheck = nil
+			if _, n, err := ImportEPSS(ctx, conn, DirOpener(newer)); err != nil || n != 1 {
+				t.Fatalf("inner import: n %d err %v", n, err)
+			}
+		})
+		if _, _, err := ImportEPSS(ctx, conn, open); !errors.Is(err, ErrBusy) {
+			t.Fatalf("stale import: err %v, want ErrBusy", err)
+		}
+		if got := readState(t, conn, "epss"); got.revision != "2026-12-30T00:00:00Z" ||
+			!strings.Contains(rowsDigest(t, conn, "epss_scores"), "CVE-2025-0030") {
+			t.Fatalf("stale import overwrote the newer revision: %+v", got)
+		}
+		writeEPSS(t, dir, epssFile(t, "2026-12-31T00:00:00Z", "CVE-2025-0003,0.5,0.5\n"))
+		if _, n, err := ImportEPSS(ctx, conn, open); err != nil || n != 1 {
+			t.Fatalf("reset import: n %d err %v", n, err)
+		}
+	})
+
 	t.Run("busy", func(t *testing.T) {
 		before := readState(t, conn, "epss")
+		beforeRows := rowsDigest(t, conn, "epss_scores")
 		writeEPSS(t, dir, epssFile(t, "2026-12-08T00:00:00Z", goodRows(3)))
 		release := holdLock(t, conn, "epss")
 		defer release()
 		if _, _, err := ImportEPSS(ctx, conn, open); !errors.Is(err, ErrBusy) {
 			t.Fatalf("err %v, want ErrBusy", err)
 		}
-		if got := readState(t, conn, "epss"); got != before || count(t, conn, "epss_scores") != 1 {
+		if got := readState(t, conn, "epss"); got != before || rowsDigest(t, conn, "epss_scores") != beforeRows {
 			t.Fatalf("busy import wrote: %+v", got)
 		}
 	})
 
 	t.Run("rejected imports keep everything", func(t *testing.T) {
 		before := readState(t, conn, "epss")
+		beforeRows := rowsDigest(t, conn, "epss_scores")
 		full := epssFile(t, "2026-12-09T00:00:00Z", goodRows(5000))
 		for name, body := range map[string][]byte{
 			"2% bad rows":    epssFile(t, "2026-12-09T00:00:00Z", goodRows(98)+"CVE-1,x,0.5\nCVE-2,NaN,0.5\n"),
@@ -270,7 +344,7 @@ func TestIntegrationImportEPSS(t *testing.T) {
 			if _, _, err := ImportEPSS(ctx, conn, open); err == nil {
 				t.Fatalf("%s: import must fail", name)
 			}
-			if got := readState(t, conn, "epss"); got != before || count(t, conn, "epss_scores") != 1 {
+			if got := readState(t, conn, "epss"); got != before || rowsDigest(t, conn, "epss_scores") != beforeRows {
 				t.Fatalf("%s: rejected import changed state: %+v -> %+v", name, before, got)
 			}
 		}

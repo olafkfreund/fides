@@ -521,6 +521,16 @@ Decisions (spec D1–D11):
   - The plan's EPSS smoke fixture uses `score_date:2026-12-23T12:00:20Z`, which matched the live file's revision that day. The first download run therefore logged EPSS as `unchanged`.
   - `DELETE FROM vuln_feed_state WHERE feed='epss'` was run and download was run again, so the real EPSS file was imported.
 
+- Diff review (codex-diff r1):
+  - **EPSS reader:** the `csv.Reader` named in step 3 is replaced by a bounded line reader. `bufio.Reader.ReadSlice` with a `maxEPSSLine` (4096-byte) buffer returns an error on any longer line before it is split, so one malformed line cannot balloon memory. Rows are then split with `strings.SplitN(line, ",", 4)`.
+    - EPSS has no quoting, so the split is exact, and a quoted field fails the CVE pattern and counts as a bad row.
+    - A CSV quoting error is therefore no longer a fatal error. An over-long line is fatal instead.
+  - **CVE format:** CVE ids are now checked against `^CVE-[0-9]{4}-[0-9]{4,19}$` in both feeds, instead of "non-empty and at most 32 characters".
+    - KEV: one bad entry fails the whole catalog.
+    - EPSS: a bad id counts as a bad row.
+  - **Lock re-check:** under the lock, a stored revision that differs from both the pre-check value and the file's revision now returns `ErrBusy` ("feed changed to another revision during the import"), and nothing is written. Revisions are opaque strings, so the importer backs off rather than guess which is newer; the next tick reads the feed again.
+  - **gosec offline:** `go run …gosec@v2.28.0` with `GOPROXY=off` fails on its deprecation lookup. For the no-network rerun, gosec v2.28.0 was built from the module cache with `go build -C <modcache>/github.com/securego/gosec/v2@v2.28.0 ./cmd/gosec` and run with the same flags.
+
 ## Evidence
 
 - 1 red: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/db -run TestVulnFeedGrantsIntegration` → `FAIL: vuln_feeds_integration_test.go:30: want exactly 1 *_vuln_feeds.sql migration, got 0`
@@ -549,6 +559,12 @@ Decisions (spec D1–D11):
 - O6: `go test -count=1 ./pkg/vulnfeed -run TestParseEPSS -v` → PASS (header, bad rows, fatal, empty)
 - O7: `bash scripts/check-docs-web-parity.sh` plus the step 6 content assertions → `O7-OK`
 
+- codex-diff r1 red: `go test -race -count=1 ./pkg/vulnfeed -run TestParse` → FAIL. The three new no-CVE catalogs were accepted (F1). The four bad metadata lines were accepted (F3). The quoted header was accepted (F4). The error for a missing header echoed `CVE-2021-44228,0.94358,0.99957` (F5). The over-long metadata line and record passed (F2). `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/vulnfeed -run Integration` → FAIL: the KEV and EPSS different_revision_committed_between_the_reads subtests got `err <nil>, want ErrBusy` (F6); the KEV `entry without CVE` case was accepted (F1).
+- codex-diff r1: `FIDES_TEST_DB_DSN=… go test -race -count=1 ./pkg/vulnfeed -v` (Postgres on `-p 127.0.0.1::5432`, port from `docker port`) → all PASS, including TestParseEPSSLongLines, the different_revision_committed_between_the_reads and rejected-import subtests (which now compare stored rows, F7), and TestRun; `ok fides/pkg/vulnfeed`
+- codex-diff r1: `go build ./... && go vet ./... && go test -p 1 -count=1 ./...` → exit 0
+- codex-diff r1: gosec v2.28.0 (offline build, see Deviations) `-quiet -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high ./...` → exit 0, 0 issues
+- codex-diff r1: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 -timeout 30m ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ ./pkg/vulnfeed/ -run 'Integration|EndToEnd'` → ok for all six packages
+
 ## Review triage
 
 - codex r1: 7 findings
@@ -559,3 +575,11 @@ Decisions (spec D1–D11):
 - codex r1 F5 DDL and URLs deferred to the issue; URL test is tautological => fixed (plan: step 1 holds the DDL verbatim, step 2 holds both literal URLs, and `TestHTTPSOpener` asserts GET and the literal URL strings, not `DefaultURLs[name]`)
 - codex r1 F6 Smoke-run inputs vanish with `t.TempDir()` and the server env is wrong => fixed (plan: step 7 builds the inputs in a `mktemp` dir, makes `fides_app` with the `docs/UPGRADING.md:280-284` recipe, and runs with `DB_DSN`, `PORT` and `STORAGE_LOCAL_DIR` as that non-superuser role)
 - codex r1 F7 O7 check does not assert the skill rows or the Helm value => fixed (plan: step 6 adds `grep` assertions for all three vars in the three docs, the Helm value line and the setup subsection; the Done when row points at them)
+- codex-diff r1: 7 findings
+- codex-diff r1 F1 [blocker] A KEV entry without a CVE could replace a valid catalog => fixed (pkg/vulnfeed/kev.go: every entry must match the CVE pattern or the catalog is rejected; unit cases plus an integration check that the old rows and state survive)
+- codex-diff r1 F2 EPSS metadata line and records are split before any size bound => fixed (pkg/vulnfeed/epss.go: a bounded `ReadSlice` line reader with a 4096-byte limit, checked before any split; TestParseEPSSLongLines)
+- codex-diff r1 F3 EPSS metadata does not require model_version and takes the last duplicate => fixed (pkg/vulnfeed/epss.go: model_version and score_date are each required exactly once, and a duplicate fails; four new header cases)
+- codex-diff r1 F4 A joined header accepts a single quoted field => fixed (pkg/vulnfeed/epss.go: the header line must equal `cve,epss,percentile` exactly; quoted-header test)
+- codex-diff r1 F5 The header error echoes a record into the logs => fixed (pkg/vulnfeed/epss.go: header and score_date errors no longer quote file content; test asserts the CVE is absent from the error)
+- codex-diff r1 F6 A different revision committed between the reads is overwritten => fixed (pkg/vulnfeed/feed.go: the pre-check value is kept, and a third revision under the lock returns ErrBusy with no write; hook-driven integration subtests for both feeds)
+- codex-diff r1 F7 The rollback tests compare state and count, not the rows => fixed (pkg/vulnfeed/import_integration_test.go: `rowsDigest` compares every stored row before and after the busy and rejected imports in both feed tests)
