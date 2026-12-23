@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 572
 spec: spec/2026-12-23-572-schemaless-types.md
 tiers:
