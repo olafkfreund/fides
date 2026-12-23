@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 591
 spec: spec/2026-12-23-591-vuln-risk-acceptance.md
 tiers:
