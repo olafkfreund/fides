@@ -482,6 +482,16 @@ CLI.
   The red was taken per registration: with neither edit both tests failed,
   with only `vulnScanTypes` the ingest test passed and backfill still
   failed, and with both edits both passed.
+- Step 4 (codex-diff r1 F1): `ParseGrype` also rejects a match with no
+  `vulnerability.id` or `severity` (a null or empty entry); D13 had checked
+  only the `matches` container. `Unknown` severity is still accepted.
+- Steps 3-4 (codex-diff r1 F2): score inputs are an `optScore` type whose
+  decoder never fails, instead of `*float64`. A string, null, object,
+  1e400 or out-of-range value leaves `cvss` absent and no longer rejects
+  the report; 0 is kept.
+- Step 6 (codex-diff r1 F3): the `docs/scanner-integration.md` note now
+  says the impact index is unchanged and limits the primary-id caveat to
+  Grype.
 - Step 5: the two `impact.go` comments that list the scan types (`:22`,
   `:227`) now say `trivy/snyk/sarif/grype` too.
 
@@ -506,6 +516,11 @@ CLI.
 - 7: `go build ./... && go vet ./... && go test -p 1 -count=1 ./...` → exit 0, 32 packages ok
 - 7: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high ./...` → Issues: 0
 - 7: `go test -p 1 -count=1 -timeout 30m ./pkg/api/ -run 'Integration|EndToEnd|TestCVEImpactIndexWithVEX|TestBackfillVulnerabilities' -v` with FIDES_TEST_DB_DSN on port 55476 → ok, 46 PASS, 0 FAIL
+- 4 red: `go test ./pkg/evidence/ -run 'RejectsMalformed|InvalidScores' -count=1` → FAIL (codex-diff r1): ParseGrype accepted [null], [{}], an id-only and a severity-only match; snyk, trivy and grype rejected the whole report for score "N/A", 1e400 or {}
+- 4: `go test ./pkg/evidence/ -count=1` → ok (TestParseGrypeRejectsMalformedMatches, TestInvalidScoresOmitOnlyCVSS and all earlier tests)
+- 4: `go test ./pkg/evidence/ -run '^$' -fuzz '^FuzzParseGrype$' -fuzztime 20000x` → PASS after the codex-diff fixes; FuzzParseTrivy, FuzzParseSnyk, FuzzParseSARIF at 20000x → ok
+- 4: `go vet ./... && go test -count=1 ./pkg/evidence/ ./pkg/api/ ./cmd/cli/` → ok; `gosec -severity medium -confidence high ./pkg/evidence/...` → Issues: 0
+- 6: `markdownlint-cli2 docs/scanner-integration.md` → 0 error(s) after the codex-diff F3 rewording
 - O1: `go test ./pkg/evidence/ -count=1 -v` → TestParseTrivyVulnerabilities, TestParseSnykVulnerabilities, TestParseSARIFVulnerabilities, TestParseGrype PASS
 - O2: `go test ./pkg/evidence/ -run TestLegacyFieldsGolden -count=1` → ok before step 2 and after step 4
 - O3: `go test -p 1 -count=1 ./pkg/api/ -run 'TestGrype(ImpactIngest|Backfill)Integration' -v` → both PASS, each red without its registration
@@ -522,3 +537,7 @@ CLI.
 - codex r1 F4 CVSS omitempty drops a supplied 0 and SARIF NaN/Inf cannot be marshalled; CLI discards the marshal error => fixed (plan: D14 CVSS *float64, validScore finite 0-10 with level fallback, step 3 wire tests for 0/missing/NaN/11/-1; with only finite floats the CLI marshal cannot fail, so attest.go is unchanged)
 - codex r1 F5 tests do not exercise the wire JSON tags; golden uses a test-local struct => fixed (plan: step 1 golden marshals the real Result and projects the legacy keys, step 3/4 wire tests decode marshalled JSON and run red before the parser edits, clean report checks omission)
 - codex r1 F6 O5 check can pass with the copy missing; parity script skips guides without a web twin => fixed (plan: O5 reworded per document, step 6 adds content greps and a cli-reference diff)
+- codex-diff r1: 3 findings
+- codex-diff r1 F1 [blocker] malformed Grype match entries ([null], [{}], missing id or severity) still produced a compliant verdict => fixed (pkg/evidence/evidence.go)
+- codex-diff r1 F2 an invalid optional CVSS (string, 1e400, object) rejected the whole report instead of omitting cvss => fixed (pkg/evidence/evidence.go)
+- codex-diff r1 F3 the primary-CVE indexing caveat in the scanner guide read as applying to every scanner, not just Grype => fixed (docs/scanner-integration.md)

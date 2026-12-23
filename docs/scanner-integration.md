@@ -27,8 +27,10 @@ Trivy, Snyk, SARIF and Grype payloads also carry `vulnerabilities[]`: every
 finding at every severity, with `id`, `aliases`, `package`, `purl`,
 `installed`, `fixed`, `severity`, `cvss` and `rule` where the scanner gives
 them. `findings[]`, `summary` and `compliant` are unchanged, so existing jq
-gates keep working. The impact index below still reads `findings[]`: only
-critical and high findings whose primary id is a CVE reach it for now.
+gates keep working, and the impact index below still takes CVEs from
+`findings[]` exactly as before. For Grype, `findings[]` holds the primary id
+of critical and high matches, so a match whose primary id is a GHSA (CVE
+only in `aliases`) does not reach the index yet.
 
 Recorded vuln scans also feed the **CVE → environment impact** index
 (`fides impact --cve CVE-2021-44228`) and VEX suppression — things a one-shot

@@ -81,11 +81,26 @@ func validScore(f float64) bool {
 	return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= 10
 }
 
-// maxScore folds a valid score into the running maximum (nil = none yet).
-func maxScore(cur *float64, f float64) *float64 {
-	if !validScore(f) || (cur != nil && *cur >= f) {
+// optScore is an optional scanner score. It never fails the decode: a value
+// that is not a valid CVSS number (a string, null, 1e400, out of range) is
+// simply absent, so an optional field cannot reject a report the legacy keys
+// would have accepted.
+type optScore struct{ v *float64 }
+
+func (s *optScore) UnmarshalJSON(b []byte) error {
+	var f float64
+	if string(b) != "null" && json.Unmarshal(b, &f) == nil && validScore(f) {
+		s.v = &f
+	}
+	return nil
+}
+
+// maxScore folds a score into the running maximum (nil = none yet).
+func maxScore(cur *float64, s optScore) *float64 {
+	if s.v == nil || (cur != nil && *cur >= *s.v) {
 		return cur
 	}
+	f := *s.v
 	return &f
 }
 
@@ -220,7 +235,7 @@ type snykReport struct {
 			CVE  []string `json:"CVE"`
 			GHSA []string `json:"GHSA"`
 		} `json:"identifiers"`
-		CVSSScore *float64 `json:"cvssScore"`
+		CVSSScore optScore `json:"cvssScore"`
 	} `json:"vulnerabilities"`
 }
 
@@ -240,10 +255,6 @@ func ParseSnyk(data []byte) (Result, error) {
 		if sev == "critical" || sev == "high" {
 			findings = append(findings, fmt.Sprintf("%s: %s (%s)", strings.ToUpper(sev), v.Title, v.ID))
 		}
-		var score *float64
-		if v.CVSSScore != nil {
-			score = maxScore(nil, *v.CVSSScore)
-		}
 		vulns = append(vulns, Vulnerability{
 			ID:        v.ID,
 			Aliases:   aliasesOf(v.ID, slices.Concat(v.Identifiers.CVE, v.Identifiers.GHSA)...),
@@ -251,7 +262,7 @@ func ParseSnyk(data []byte) (Result, error) {
 			Installed: v.Version,
 			Fixed:     strings.Join(v.FixedIn, ","),
 			Severity:  NormalizeSeverity(v.Severity),
-			CVSS:      score,
+			CVSS:      maxScore(nil, v.CVSSScore),
 		})
 	}
 	sort.Strings(findings)
@@ -280,7 +291,7 @@ type trivyReport struct {
 			InstalledVersion string `json:"InstalledVersion"`
 			FixedVersion     string `json:"FixedVersion"`
 			CVSS             map[string]struct {
-				V3Score *float64 `json:"V3Score"`
+				V3Score optScore `json:"V3Score"`
 			} `json:"CVSS"`
 		} `json:"Vulnerabilities"`
 	} `json:"Results"`
@@ -307,9 +318,7 @@ func ParseTrivy(data []byte) (Result, error) {
 			}
 			var score *float64
 			for _, c := range v.CVSS {
-				if c.V3Score != nil {
-					score = maxScore(score, *c.V3Score)
-				}
+				score = maxScore(score, c.V3Score)
 			}
 			vulns = append(vulns, Vulnerability{
 				ID:        v.VulnerabilityID,
@@ -345,7 +354,7 @@ type grypeMatch struct {
 		} `json:"fix"`
 		CVSS []struct {
 			Metrics struct {
-				BaseScore *float64 `json:"baseScore"`
+				BaseScore optScore `json:"baseScore"`
 			} `json:"metrics"`
 		} `json:"cvss"`
 	} `json:"vulnerability"`
@@ -380,8 +389,13 @@ func ParseGrype(data []byte) (Result, error) {
 	counts := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0}
 	var findings []string
 	var vulns []Vulnerability
-	for _, m := range *r.Matches {
+	for i, m := range *r.Matches {
 		v := m.Vulnerability
+		// A null or empty entry decodes to zero values; counting it would add a
+		// finding with no id to a compliant verdict, so reject it.
+		if v.ID == "" || v.Severity == "" {
+			return Result{}, fmt.Errorf("evidence: parse grype: match %d has no vulnerability id or severity", i)
+		}
 		sev := strings.ToLower(v.Severity)
 		counts[sev]++
 		if sev == "critical" || sev == "high" {
@@ -389,9 +403,7 @@ func ParseGrype(data []byte) (Result, error) {
 		}
 		var score *float64
 		for _, c := range v.CVSS {
-			if c.Metrics.BaseScore != nil {
-				score = maxScore(score, *c.Metrics.BaseScore)
-			}
+			score = maxScore(score, c.Metrics.BaseScore)
 		}
 		related := make([]string, 0, len(m.RelatedVulnerabilities))
 		for _, rv := range m.RelatedVulnerabilities {

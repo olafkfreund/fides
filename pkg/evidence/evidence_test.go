@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -529,6 +530,62 @@ func TestParseGrypeFailsClosed(t *testing.T) {
 	for _, bad := range []string{`{}`, `{"Results":[]}`, `{"matches":null}`, `{"matches":{}}`, `[]`, `not json`} {
 		if _, err := Parse("grype", []byte(bad)); err == nil {
 			t.Errorf("Parse(grype, %s) must fail", bad)
+		}
+	}
+}
+
+// A matches entry without a vulnerability id or severity is not a scan result:
+// reject it rather than count it into a compliant verdict (codex-diff r1 F1).
+func TestParseGrypeRejectsMalformedMatches(t *testing.T) {
+	for _, bad := range []string{
+		`{"matches":[null]}`,
+		`{"matches":[{}]}`,
+		`{"matches":[{"vulnerability":{"id":"CVE-2024-1"}}]}`,
+		`{"matches":[{"vulnerability":{"severity":"High"}}]}`,
+	} {
+		if r, err := ParseGrype([]byte(bad)); err == nil {
+			t.Errorf("ParseGrype(%s) = compliant=%v, want an error", bad, r.Compliant)
+		}
+	}
+	r, err := ParseGrype([]byte(`{"matches":[{"vulnerability":{"id":"CVE-2024-1","severity":"Unknown"}}]}`))
+	if err != nil || !r.Compliant || len(r.Vulnerabilities) != 1 || r.Vulnerabilities[0].Severity != "UNKNOWN" {
+		t.Fatalf("an Unknown-severity match must parse: %+v, %v", r, err)
+	}
+}
+
+// An unusable optional score drops only "cvss": the report still parses and
+// its legacy keys match the same report without the score (codex-diff r1 F2).
+func TestInvalidScoresOmitOnlyCVSS(t *testing.T) {
+	cases := []struct {
+		format, tmpl string
+	}{
+		{"snyk", `{"vulnerabilities":[{"id":"SNYK-1","title":"t","severity":"high"%s}]}`},
+		{"trivy", `{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-1","Severity":"HIGH"%s}]}]}`},
+		{"grype", `{"matches":[{"vulnerability":{"id":"CVE-1","severity":"High"%s}}]}`},
+	}
+	fields := map[string]func(v string) string{
+		"snyk":  func(v string) string { return `,"cvssScore":` + v },
+		"trivy": func(v string) string { return `,"CVSS":{"nvd":{"V3Score":` + v + `}}` },
+		"grype": func(v string) string { return `,"cvss":[{"metrics":{"baseScore":` + v + `}}]` },
+	}
+	for _, c := range cases {
+		base, err := Parse(c.format, []byte(fmt.Sprintf(c.tmpl, "")))
+		if err != nil {
+			t.Fatalf("%s base: %v", c.format, err)
+		}
+		for v, want := range map[string]string{`"N/A"`: "", `1e400`: "", `null`: "", `{}`: "", `11`: "", `0`: `"cvss":0`, `7.5`: `"cvss":7.5`} {
+			r, err := Parse(c.format, []byte(fmt.Sprintf(c.tmpl, fields[c.format](v))))
+			if err != nil {
+				t.Errorf("%s score %s rejected the report: %v", c.format, v, err)
+				continue
+			}
+			if got, w := legacyJSON(t, r), legacyJSON(t, base); got != w {
+				t.Errorf("%s score %s changed legacy keys:\n got %s\nwant %s", c.format, v, got, w)
+			}
+			wire := vulnWire(t, r)
+			if want == "" && strings.Contains(wire, `"cvss"`) || want != "" && !strings.Contains(wire, want) {
+				t.Errorf("%s score %s: vulnerabilities %s, want cvss %q", c.format, v, wire, want)
+			}
 		}
 	}
 }
