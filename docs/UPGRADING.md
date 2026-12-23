@@ -7,6 +7,14 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## OSV advisory import
+
+- **Nothing changes until `FIDES_VULN_FEED_ECOSYSTEMS` is set.** The migration
+  adds two empty global tables, `osv_advisories` and `osv_affected`.
+- Setting it (with `FIDES_VULN_FEEDS=download`) adds egress to
+  `osv-vulnerabilities.storage.googleapis.com`, temporary disk for each zip and
+  database growth. See [setup](setup.md#vulnerability-feeds-optional).
+
 ## Admission webhook
 
 - **Enforce mode now denies when the tenant is missing.** With

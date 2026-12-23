@@ -64,6 +64,7 @@ tenant/admin values):
 | `FIDES_VULN_FEEDS` | `off` (default), `download` or `import`: public vulnerability feeds, see below |
 | `FIDES_VULN_FEEDS_DIR` | directory read in `import` mode (required there) |
 | `FIDES_VULN_FEEDS_INTERVAL` | Go duration between feed imports (default `24h`) |
+| `FIDES_VULN_FEED_ECOSYSTEMS` | OSV ecosystems to import, comma separated (default none) |
 
 Configure tenant webhook and ServiceNow endpoints as public HTTPS URLs that
 `fides-server` can reach directly. These clients bypass HTTP proxies and reject
@@ -72,9 +73,9 @@ to nine hops on the original HTTPS hostname and effective port (443 by default).
 
 ### Vulnerability feeds (optional)
 
-Fides can load two public feeds into global tables shared by every tenant:
-CISA KEV (known exploited vulnerabilities) and FIRST EPSS (exploit
-probability). It only ever fetches whole public files; it never sends package
+Fides can load public feeds into global tables shared by every tenant:
+CISA KEV (known exploited vulnerabilities), FIRST EPSS (exploit
+probability) and, opt-in, OSV advisories. It only ever fetches whole public files; it never sends package
 names, purls, CVE lists or any other tenant data. The feeds are off by default.
 
 - `FIDES_VULN_FEEDS=download` fetches both files over HTTPS at start and then
@@ -93,6 +94,33 @@ names, purls, CVE lists or any other tenant data. The feeds are off by default.
 
 Each import is skipped when the feed revision is unchanged. A failed import
 (unreachable URL, bad file) is logged and keeps the previous data.
+
+#### OSV advisories
+
+No OSV data is imported until you name the ecosystems:
+
+```bash
+FIDES_VULN_FEED_ECOSYSTEMS=Go,npm,PyPI,Maven,crates.io,RubyGems,NuGet,Packagist
+```
+
+List only the ones you need. Names are case-sensitive; unknown ones are logged
+and skipped. `FIDES_VULN_FEEDS` must also be `download` or `import`.
+
+- Each ecosystem is one public dump,
+  `https://osv-vulnerabilities.storage.googleapis.com/<Ecosystem>/all.zip`.
+  `download` mode needs egress to `osv-vulnerabilities.storage.googleapis.com`.
+- `import` mode reads `osv-<Ecosystem>.zip` from `FIDES_VULN_FEEDS_DIR`:
+
+  ```bash
+  curl -o osv-Go.zip https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip
+  ```
+
+- Each zip is written to the temporary directory while it is imported (set
+  `TMPDIR` if the default is too small), and the database grows with every
+  ecosystem you add.
+- PyPI, Maven, RubyGems, NuGet and Packagist versions are matched only against
+  the versions an advisory lists, as exact strings. Their version ranges are
+  not evaluated.
 
 ## 5. Deploy & first login
 

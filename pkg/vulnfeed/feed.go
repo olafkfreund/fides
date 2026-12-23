@@ -1,5 +1,5 @@
-// Package vulnfeed imports public vulnerability feeds (CISA KEV, FIRST EPSS)
-// into global tables. It only ever reads whole public files, downloaded or
+// Package vulnfeed imports public vulnerability feeds (CISA KEV, FIRST EPSS,
+// OSV) into global tables and matches package versions against OSV ranges. It only ever reads whole public files, downloaded or
 // dropped into a directory; it never sends tenant data anywhere.
 package vulnfeed
 
@@ -45,6 +45,7 @@ var DefaultURLs = map[string]string{
 var (
 	kevMax  int64 = 50 << 20
 	epssMax int64 = 100 << 20
+	osvMax  int64 = 2 << 30 // the zip, not its contents
 )
 
 // ErrTooLarge is returned once a feed passes its size cap. A cap must fail,
@@ -102,8 +103,11 @@ func HTTPSOpener(c *http.Client, urls map[string]string) Opener {
 			return nil, fmt.Errorf("vulnfeed: %s: HTTP %d", name, resp.StatusCode)
 		}
 		max := kevMax
-		if name == EPSSFile {
+		switch {
+		case name == EPSSFile:
 			max = epssMax
+		case strings.HasPrefix(name, "osv-"):
+			max = osvMax
 		}
 		return struct {
 			io.Reader
@@ -139,7 +143,7 @@ func FromEnv() (open Opener, interval time.Duration, ok bool) {
 	c := readConfig()
 	switch {
 	case c.mode == "download":
-		return HTTPSOpener(outbound.NewHTTPSClient(2*time.Minute), DefaultURLs), c.interval, true
+		return HTTPSOpener(outbound.NewHTTPSClient(30*time.Minute) /* covers the whole body; the npm dump is large */, DefaultURLs), c.interval, true
 	case c.mode == "import" && c.dir != "":
 		return DirOpener(c.dir), c.interval, true
 	}
@@ -196,12 +200,11 @@ func validRevision(rev string) error {
 	return nil
 }
 
-// replaceFeed swaps a feed's rows for a new revision in one transaction under
-// a per-feed advisory lock. fill streams rows into the COPY statement; any
-// error rolls everything back and leaves the previous revision in place.
-// n == 0 with a nil error means the revision was already stored.
-func replaceFeed(ctx context.Context, db *sql.DB, feed, revision, table string, cols []string,
-	fill func(copyRow func(args ...any) error) (int, error)) (int, error) {
+// lockedImport runs fill in one transaction under a per-feed advisory lock and
+// records the revision. Any error rolls everything back and leaves the previous
+// revision in place. n == 0 with a nil error means the revision was already
+// stored.
+func lockedImport(ctx context.Context, db *sql.DB, feed, revision string, fill func(*sql.Tx) (int, error)) (int, error) {
 	if err := validRevision(revision); err != nil {
 		return 0, err
 	}
@@ -239,15 +242,31 @@ func replaceFeed(ctx context.Context, db *sql.DB, feed, revision, table string, 
 	} else if stored != pre {
 		return 0, fmt.Errorf("%w: feed changed to another revision during the import", ErrBusy)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM `+pq.QuoteIdentifier(table)); err != nil { // #nosec G202 -- table is a package constant (kev_entries or epss_scores), quoted
+	n, err := fill(tx)
+	if err != nil {
 		return 0, err
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO vuln_feed_state (feed, revision, imported_at, row_count)
+		VALUES ($1, $2, now(), $3)
+		ON CONFLICT (feed) DO UPDATE SET revision = EXCLUDED.revision, imported_at = now(), row_count = EXCLUDED.row_count`,
+		feed, revision, n); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// copyInto streams the rows fill produces into table with one COPY statement.
+func copyInto(ctx context.Context, tx *sql.Tx, table string, cols []string,
+	fill func(copyRow func(args ...any) error) (int, error)) (int, error) {
 	quoted := make([]string, len(cols))
 	for i, c := range cols {
 		quoted[i] = pq.QuoteIdentifier(c)
 	}
 	copySQL := "COPY " + pq.QuoteIdentifier(table) + " (" + strings.Join(quoted, ", ") + ") FROM STDIN" // #nosec G202 -- table and columns are package constants, quoted
-	stmt, err := tx.PrepareContext(ctx, copySQL) //nolint:sqlclosecheck // closed on every path below and the last Close reports the COPY error
+	stmt, err := tx.PrepareContext(ctx, copySQL)                                                        //nolint:sqlclosecheck // closed on every path below and the last Close reports the COPY error
 	if err != nil {
 		return 0, err
 	}
@@ -266,14 +285,16 @@ func replaceFeed(ctx context.Context, db *sql.DB, feed, revision, table string, 
 	if err := stmt.Close(); err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO vuln_feed_state (feed, revision, imported_at, row_count)
-		VALUES ($1, $2, now(), $3)
-		ON CONFLICT (feed) DO UPDATE SET revision = EXCLUDED.revision, imported_at = now(), row_count = EXCLUDED.row_count`,
-		feed, revision, n); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
 	return n, nil
+}
+
+// replaceFeed swaps all of a feed's rows for a new revision (see lockedImport).
+func replaceFeed(ctx context.Context, db *sql.DB, feed, revision, table string, cols []string,
+	fill func(copyRow func(args ...any) error) (int, error)) (int, error) {
+	return lockedImport(ctx, db, feed, revision, func(tx *sql.Tx) (int, error) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+pq.QuoteIdentifier(table)); err != nil { // #nosec G202 -- table is a package constant (kev_entries or epss_scores), quoted
+			return 0, err
+		}
+		return copyInto(ctx, tx, table, cols, fill)
+	})
 }
