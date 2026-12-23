@@ -58,7 +58,7 @@ const SwaggerJSON = `{
   "paths": {
     "/impact": {
       "get": {
-        "summary": "Artifacts + running environments affected by a CVE (VEX not_affected suppressed)",
+        "summary": "Artifacts affected by a CVE and the environments running them now (latest snapshot; archived excluded; VEX not_affected suppressed)",
         "parameters": [
           {
             "name": "cve",
@@ -71,7 +71,7 @@ const SwaggerJSON = `{
         ],
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "Affected artifacts, each with its running environments; every environment entry has environment, type, runtime_digest, since (first seen in this environment), and snapshot_at (the environment's latest report)."
           }
         }
       }

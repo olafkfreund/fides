@@ -43,6 +43,16 @@ it on.
   roll-forward applies it again. Clear it before rolling back if it must
   stay off.
 
+## Impact and CRA incident scope
+
+- **Running environments only (#579).** `fides impact`, `GET /api/v1/impact`
+  and the CRA incident report (`GET /api/v1/reports/cra-incidents`) now list
+  only environments whose latest snapshot contains the artifact. Archived
+  environments are excluded. Results may shrink, and that is the fix.
+- **`since` changed meaning.** It is now the first sighting of the runtime
+  digest in that environment.
+- **`snapshot_at` is new.** It is the time of the environment's latest report.
+
 ## Reserved attestation types
 
 `POST /api/v1/attestations` now refuses five attestation types with
