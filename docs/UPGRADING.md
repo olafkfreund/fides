@@ -20,10 +20,12 @@ that can bite an existing deployment get written down.
   pods overlap (the default rolling update does). The old change gate counts
   every approval row, so once a new pod has recorded a re-approval or a
   withdrawal, an old pod can report two human approvers, or count a withdrawn
-  sign-off, and approve the gate. Scale the server to zero first
-  (`kubectl -n fides scale deployment/fides-server --replicas=0`), then deploy.
-  The CI deploy's `kubectl apply` restores one replica on the new image, so
-  scale down before merging.
+  sign-off, and approve the gate. `kubernetes/fides-deploy.yaml` now sets
+  `strategy: Recreate` on `fides-server`, so the CI deploy stops the old pod
+  before starting the new one (a short outage on every deploy). Other
+  installs (the Helm chart, your own manifests) must do the same: use
+  `Recreate`, or scale to zero first
+  (`kubectl -n fides scale deployment/fides-server --replicas=0`).
 - **Rollback is not a plain revert.** Run
   `pkg/db/rollback/0035_trail_approval_chain.down.sql` as the table owner first,
   then deploy the reverted code. It discards approval history, so export the

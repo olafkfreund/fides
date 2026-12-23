@@ -679,6 +679,7 @@ design.
 - **codex-diff r1 F7, schema.** `trail_approvals.created_at` becomes NOT
   NULL (the down script makes it nullable again). `schema.sql` is unchanged,
   because `0001_init.sql` must stay byte-identical to it.
+- Rollout (lead decision under the owner's 2026-12-23 instruction to use the lead's suggestions): instead of a manual scale-to-zero on sarc-aws, `kubernetes/fides-deploy.yaml` and `charts/fides/templates/deployment.yaml` set `strategy: Recreate` on the server, so old and new pods never overlap. Both files are outside `files:`; UPGRADING updated to match.
 
 ## Evidence
 

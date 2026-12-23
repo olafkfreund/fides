@@ -226,6 +226,12 @@ metadata:
   namespace: fides
 spec:
   replicas: 1
+  # Recreate, not RollingUpdate: the approval chain (#571) must never run
+  # beside an older server, whose change gate counts every approval row and
+  # could count a withdrawn sign-off. Recreate stops the old pod first, at the
+  # cost of a short outage on each deploy.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: fides-server
