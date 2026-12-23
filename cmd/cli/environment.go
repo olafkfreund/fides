@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	neturl "net/url"
 	"os"
 	"os/exec"
@@ -15,19 +16,20 @@ import (
 	"fides/pkg/exitcode"
 )
 
-// handleEnvCreate: fides env create --name <n> [--type k8s] [--description <d>]
+// handleEnvCreate: fides env create --name <n> [--type k8s] [--description <d>] [--tier <t>]
 // Creates (or upserts by name) an environment to report snapshots into.
 func handleEnvCreate(config CLIConfig, args []string) {
 	cmd := flag.NewFlagSet("env create", flag.ExitOnError)
 	name := cmd.String("name", "", "environment name")
 	typ := cmd.String("type", "k8s", "runtime type: docker|k8s|ecs|lambda|cloud-run|azure-apps|s3|server")
 	desc := cmd.String("description", "", "description")
+	tier := cmd.String("tier", "", "lifecycle tier: production|staging|dev")
 	cmd.Parse(args)
 	if *name == "" {
-		fmt.Println("Usage: fides env create --name <name> [--type k8s] [--description <d>]")
+		fmt.Println("Usage: fides env create --name <name> [--type k8s] [--description <d>] [--tier production|staging|dev]")
 		os.Exit(1)
 	}
-	body, err := postRequest(config, "/api/v1/environments", map[string]any{"name": *name, "type": *typ, "description": *desc})
+	body, err := postRequest(config, "/api/v1/environments", map[string]any{"name": *name, "type": *typ, "description": *desc, "tier": *tier})
 	fail(err, "create environment")
 	fmt.Println(body)
 }
@@ -146,6 +148,22 @@ func handleEnvArchive(config CLIConfig, args []string, archive bool) {
 	}
 	post(config, "/api/v1/environments/"+*env+"/"+verb, map[string]any{},
 		"Environment "+verb+"d")
+}
+
+// handleEnvSetTier: fides env set-tier --env <id> --tier <t> — set an
+// environment's lifecycle tier (Admin). Fides never infers it from the type.
+func handleEnvSetTier(config CLIConfig, args []string) {
+	cmd := flag.NewFlagSet("env set-tier", flag.ExitOnError)
+	env := cmd.String("env", "", "environment UUID")
+	tier := cmd.String("tier", "", "lifecycle tier: production|staging|dev")
+	cmd.Parse(args)
+	if *env == "" || *tier == "" {
+		fmt.Println("Usage: fides env set-tier --env <id> --tier production|staging|dev")
+		os.Exit(1)
+	}
+	body, err := jsonRequest(config, http.MethodPatch, "/api/v1/environments/"+*env, map[string]any{"tier": *tier})
+	fail(err, "set environment tier")
+	fmt.Println(body)
 }
 
 // fides logical-env create|list|add-member|state

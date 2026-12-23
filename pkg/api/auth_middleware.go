@@ -182,6 +182,15 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 // queries and transactions share the same tenant scope. The connection is
 // released after the handler returns.
 func (s *Server) serveAuthenticated(w http.ResponseWriter, r *http.Request, p *auth.Principal, next http.Handler) {
+	// #573: fides-mcp asks never to act as Admin or delegate; the header can only lower access.
+	if r.Header.Get("X-Fides-Client") == "fides-mcp" {
+		capped := *p
+		capped.MayDelegateApprovals = false
+		if capped.Role == auth.RoleAdmin {
+			capped.Role = auth.RoleWriter
+		}
+		p = &capped
+	}
 	if p.ReadOnly && !readOnlyServiceRoute(r) {
 		http.Error(w, "route is outside the read-only key scope", http.StatusForbidden)
 		return

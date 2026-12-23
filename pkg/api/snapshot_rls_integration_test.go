@@ -186,7 +186,8 @@ func TestReportSnapshotSatisfiesTenantRLSIntegration(t *testing.T) {
 		mustExec(grantInsert)
 		post("/api/v1/attestations", attestation, http.StatusCreated)
 		post("/api/v1/snapshots", snapshot, http.StatusCreated)
-		check(1, 3)
+		// The attestation commits compliance.evaluated and trail.changed (#574).
+		check(1, 4)
 
 		mustExec("REVOKE DELETE ON integration_events, integration_event_deliveries FROM fides_snap_app")
 		defer mustExec("GRANT DELETE ON integration_events, integration_event_deliveries TO fides_snap_app")
@@ -198,7 +199,7 @@ func TestReportSnapshotSatisfiesTenantRLSIntegration(t *testing.T) {
 		var delivered int
 		if err := super.QueryRow(`SELECT count(*) FROM integration_events e
 			JOIN integration_event_deliveries d ON d.event_id = e.id
-			WHERE e.org_id = $1 AND e.status = 'delivered' AND d.status = 'delivered'`, orgID).Scan(&delivered); err != nil || delivered != 3 {
+			WHERE e.org_id = $1 AND e.status = 'delivered' AND d.status = 'delivered'`, orgID).Scan(&delivered); err != nil || delivered != 4 {
 			t.Fatalf("delivered with the restricted app role: %d, %v", delivered, err)
 		}
 
@@ -206,7 +207,7 @@ func TestReportSnapshotSatisfiesTenantRLSIntegration(t *testing.T) {
 		t.Setenv("FIDES_EVENTS_ENABLED", "false")
 		post("/api/v1/attestations", attestation, http.StatusCreated)
 		post("/api/v1/snapshots", snapshot, http.StatusCreated)
-		check(2, 3)
+		check(2, 4)
 		mustExec(`DELETE FROM environment_snapshots WHERE environment_id = $1`, envID)
 	})
 

@@ -11,8 +11,8 @@ import (
 )
 
 // DBChecker resolves image status from the Fides database: an artifact is
-// "registered" if a row exists for the sha256, and "compliant" if its trail has
-// no failing attestations. Queries run within the tenant's org scope (RLS-safe).
+// "registered" if a row exists for the sha256, "compliant" if its trail has
+// no failing attestations, and "attested" if its trail has at least one. Queries run within the tenant's org scope (RLS-safe).
 type DBChecker struct {
 	db *sql.DB
 }
@@ -50,8 +50,10 @@ func (c *DBChecker) CheckImage(ctx context.Context, orgID uuid.UUID, sha256 stri
 				return err
 			}
 			status.Compliant = total == 0 || compliant == total
+			status.Attested = total > 0
 		} else {
-			// Registered with no trail/attestations -> treat as compliant.
+			// Registered with no trail: nothing failing (Compliant), but no
+			// evidence either (Attested stays false).
 			status.Compliant = true
 		}
 		return nil

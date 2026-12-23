@@ -214,6 +214,19 @@ func (s *Server) handleReportAttestation(w http.ResponseWriter, r *http.Request)
 		internalError(w, err)
 		return
 	}
+	// Strict tenants refuse evidence nothing checks (#572); server writers bypass this handler.
+	if schemaless(check) && !strictSchemaExempt(req.TypeName) {
+		strict, err := s.strictAttestationSchemas(r.Context(), orgID)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		if strict {
+			check.compliant = false
+			check.failedRules = nil
+			check.reasons = schemaReason("schema_missing", fmt.Sprintf("no JSON Schema or jq rules are registered for attestation type %q", req.TypeName))
+		}
+	}
 	isCompliant := check.compliant
 
 	// code.authorship: an AI-authored change must carry a human reviewer to be
