@@ -219,7 +219,7 @@ func (s *Server) handleRecordApproval(w http.ResponseWriter, r *http.Request) {
 	entry := ledger.Approval{TrailID: trailID.String(), ApprovedBy: approver, ApproverKind: kind, Role: role,
 		Action: action, Reason: req.Reason}
 	if delegatedBy != nil {
-		entry.DelegatedBy = delegatedBy.(string)
+		entry.DelegatedBy, _ = delegatedBy.(string)
 	}
 	if err := s.appendApproval(r.Context(), p.OrgID, &entry); errors.Is(err, errNothingToRevoke) {
 		http.Error(w, "no approval to revoke", http.StatusConflict)

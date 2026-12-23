@@ -542,6 +542,7 @@ func TestIntegrationApprovalChain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer r.Close()
 			for r.Next() {
 				var by string
 				_ = r.Scan(&by)
