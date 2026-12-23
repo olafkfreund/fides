@@ -29,6 +29,7 @@ non-compliance — previously `1`.)
 | `fides attestation-type list` | List the organization's attestation types |
 | `fides attestation-type get\|delete --id <id>` | Inspect or delete an attestation type |
 | `fides attestation-type update --id <id> [--schema <file.json>\|--clear-schema]` | Update an attestation type, replace its schema, or remove its schema |
+| `fides attestation-type schemaless` | List schema-less attestation types in use, with the trails and controls the strict setting may affect |
 | `fides attest junit\|snyk\|trivy\|grype\|sarif\|slsa --trail <id> --file <report> [--name --artifact-sha]` | Parse a report into an attestation (SLSA in-toto provenance records under type `slsa-provenance`) |
 | `fides attest sbom --file <bom.json> --artifact-sha <hex> [--trail <id> --name]` | Ingest a CycloneDX/SPDX SBOM (auto-detected); persists a component per package, linked to the artifact (`--trail` optional — resolved from the artifact) |
 | `fides attest fetch --trail <id> --artifact-sha <hex> [--provider github\|gitlab] [--repo <owner/repo>]` | Ingest platform-native GitHub/GitLab SLSA attestations for an artifact (records under type `slsa-provenance`) |
