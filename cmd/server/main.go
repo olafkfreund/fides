@@ -262,10 +262,12 @@ func main() {
 		log.Printf("Event dispatcher enabled (%d sinks: %s)", len(names), strings.Join(names, ", "))
 	}
 
-	// Public vulnerability feeds (KEV, EPSS): off unless FIDES_VULN_FEEDS is
-	// download or import; independent of FIDES_EVENTS_ENABLED. Stops with ctx.
+	// Public vulnerability feeds (KEV, EPSS, and the OSV dumps named in
+	// FIDES_VULN_FEED_ECOSYSTEMS): off unless FIDES_VULN_FEEDS is download or
+	// import; independent of FIDES_EVENTS_ENABLED. Stops with ctx.
 	if open, every, ok := vulnfeed.FromEnv(); ok {
-		go vulnfeed.Run(ctx, db, open, every, vulnfeed.KEV, vulnfeed.EPSS)
+		importers := append([]vulnfeed.Importer{vulnfeed.KEV, vulnfeed.EPSS}, vulnfeed.OSVImporters()...)
+		go vulnfeed.Run(ctx, db, open, every, importers...)
 	}
 
 	<-ctx.Done()

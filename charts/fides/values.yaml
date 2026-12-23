@@ -55,6 +55,7 @@ env:
   SECRETS_PROVIDER: "env"      # or "aws"
   FIDES_EVENTS_ENABLED: "true"
   FIDES_VULN_FEEDS: "off"
+  # OSV data needs FIDES_VULN_FEED_ECOSYSTEMS as well (unset: none); see docs/setup.md.
   AWS_REGION: "eu-west-2"
 
 # Run the one-shot seeding Job (schema + fides_app role + RLS + first org) as a
