@@ -257,8 +257,49 @@ evidence.
 
 ## Deviations
 
+- Step 4: `exposure_job.go` has one `events.Enqueue`, inside the `emit`
+  closure that all three transitions use, so the ledger call is there once.
+- Step 2: the #585 test fixture's restricted database role
+  (`exposure_job_integration_test.go`) got `SELECT, INSERT` on `flows`,
+  `trails` and `attestations`, which the job now writes.
+- Not changed, outside this plan, from code reading and untested: an approval
+  on a ledger trail (`sod.go`) and a CRA submission linked to it
+  (`cra_filings.go`) still append their server-written attestations there. The
+  ledger trail also counts as a trail in DORA and in control coverage.
+- D9 completed by the manager: trail approvals (`pkg/api/approvals.go`) and artifact reports (`pkg/api/artifact_handlers.go`) also answer 403 on a ledger trail, and a CRA submission (`pkg/api/cra_filings.go`) skips a linked ledger trail instead of appending to it. Files outside `files:`. Approval and artifact cases added to TestIntegrationExposureLedgerClientRefused; the CRA skip has no dedicated test.
+
 ## Evidence
+
+- 1 red: `go test -p 1 ./pkg/api/ -run 'Reserved|ClientRefused' -count=1` ->
+  FAIL: reserved type, ledger trail and new trail answered 201, three server
+  paths 400; reserved set had 5 types, want 6.
+- 1: the same command -> ok.
+- 2 red: `go test -p 1 ./pkg/api/ -run 'IntegrationExposureLedger' -count=1 -v`
+  against the stubs -> FAIL on assertions: `Transitions`, `Rerun`, `LongName`,
+  `Rollback`, `Segments`, `NoTrailChanged`, `API` (404) and `AuditPack`.
+  `ClientRefused` (step 1) and `GateUnchanged` passed, as planned.
+  `NoComplianceEffect` failed on the test's own decoding, fixed afterwards.
+- 3: `go vet ./pkg/api/` -> ok; behaviour is checked by step 4's command.
+- 4: `go test -p 1 ./pkg/api/ -run 'IntegrationExposure|SignedAuditPack|IntegrationReservedTypes' -count=1 -v`
+  -> only `NoComplianceEffect` (step 5) and `API` (step 6) fail.
+- 5 red: the step 4 run -> `NoComplianceEffect` FAIL "counts changed".
+- 5: `go test -p 1 ./pkg/api/ -run 'IntegrationExposureLedgerNoComplianceEffect' -count=1`
+  -> ok.
+- 6 red: the step 2 and 4 runs -> `API` FAIL, 404 on `/api/v1/exposure/ledger`.
+- 6: `go test -p 1 ./pkg/api/ -run 'IntegrationExposureLedger|EveryRoute|EveryDocumented|TenantScope|AuthRoutes|Route' -count=1 -v`
+  -> ok, 129 of 129 routes documented.
+- 7: no red run (documentation). `bash scripts/check-docs-web-parity.sh` -> ok;
+  `markdownlint-cli2` on the five changed docs -> 0 errors.
+- `GateUnchanged` red, once: ledger writer temporarily pointed at the build
+  trail -> FAIL "gate changed" (attestation total 1 -> 2); restored, all
+  `IntegrationExposureLedger` tests ok.
+- 8: `go build ./...`, `go vet ./...`, `go test -p 1 -count=1 ./...` -> ok.
+- 8: CI integration command (`go-build.yml:220`, `-count=1 -timeout 30m`) with
+  `FIDES_TEST_DB_DSN` -> ok, 6 packages.
+- 8: gosec v2.28.0 -> 0 issues; golangci-lint v2.12.2 -> 0 issues.
+- D9 red (manager): `go test -p 1 ./pkg/api/ -run ExposureLedgerClientRefused` with both new guards removed → FAIL, approval 201 and artifact 201; restored → ok
 
 ## Review triage
 
 - codex r1: not obtained (quota_exhausted, run refused)
+- codex-diff r1: not obtained (quota_exhausted, run refused)

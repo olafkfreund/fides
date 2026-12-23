@@ -68,6 +68,7 @@ func newExposureFixture(t *testing.T) *exposureFixture {
 	f.exec("GRANT SELECT, INSERT ON vuln_match_orgs TO " + role)
 	f.exec("GRANT SELECT, INSERT, UPDATE ON vulnerability_findings, exposure_state TO " + role)
 	f.exec("GRANT INSERT ON integration_events TO " + role)
+	f.exec("GRANT SELECT, INSERT ON flows, trails, attestations TO " + role)
 	f.app, err = sql.Open("postgres", withUserPassword(dsn, user, "test"))
 	if err != nil {
 		t.Fatal(err)

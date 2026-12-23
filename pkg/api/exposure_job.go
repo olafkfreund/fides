@@ -355,6 +355,10 @@ func trackExposure(ctx context.Context, tx *sql.Tx, orgID uuid.UUID, now time.Ti
 	}
 	emit := func(eventType string, e episode) error {
 		e.At = now
+		// The ledger record commits with the state and the event, or none do (#592).
+		if err := recordExposureTransition(ctx, tx, orgID, eventType, e.Exposure); err != nil {
+			return fmt.Errorf("exposure ledger: %w", err)
+		}
 		return events.Enqueue(ctx, tx, orgID, eventType, e.Exposure)
 	}
 	for _, c := range current {

@@ -7,6 +7,25 @@ import (
 	"github.com/google/uuid"
 )
 
+// exposureFlowName is the server-owned flow of the exposure ledger (#592).
+const exposureFlowName = "fides-exposure"
+
+// rejectExposureLedgerTrail answers 403 for a trail of the exposure ledger:
+// clients write nothing there. Call it after requireTrailInOrg.
+func (s *Server) rejectExposureLedgerTrail(w http.ResponseWriter, r *http.Request, trailID uuid.UUID) bool {
+	var ledgerTrail bool
+	if err := s.q(r.Context()).QueryRowContext(r.Context(),
+		`SELECT EXISTS(SELECT 1 FROM trails tr JOIN flows f ON f.id = tr.flow_id
+		 WHERE tr.id = $1 AND f.name = $2)`, trailID, exposureFlowName).Scan(&ledgerTrail); err != nil {
+		internalError(w, err)
+		return true
+	}
+	if ledgerTrail {
+		http.Error(w, "the exposure ledger is written by the server only", http.StatusForbidden)
+	}
+	return ledgerTrail
+}
+
 // trailInOrg reports whether a trail belongs to an org.
 //
 // Trails carry no org_id of their own — ownership is the parent flow's, so the

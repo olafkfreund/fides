@@ -118,7 +118,7 @@ func (s *Server) buildConsoleSummary(ctx context.Context, orgID uuid.UUID) (cons
 		        COUNT(*) FILTER (WHERE at.created_at > now() - interval '24 hours')
 		 FROM attestations at
 		 JOIN trails tr ON tr.id = at.trail_id JOIN flows f ON f.id = tr.flow_id
-		 WHERE f.org_id = $1`, orgID).Scan(&sum.ChecksTotal, &sum.Compliant, &sum.ChecksLast24h); err != nil {
+		 WHERE f.org_id = $1 AND at.type_name <> 'vuln-exposure'`, orgID).Scan(&sum.ChecksTotal, &sum.Compliant, &sum.ChecksLast24h); err != nil {
 		return sum, err
 	}
 
@@ -138,7 +138,7 @@ func (s *Server) buildConsoleSummary(ctx context.Context, orgID uuid.UUID) (cons
 		`SELECT at.name, at.type_name, at.is_compliant, at.created_at
 		 FROM attestations at
 		 JOIN trails tr ON tr.id = at.trail_id JOIN flows f ON f.id = tr.flow_id
-		 WHERE f.org_id = $1
+		 WHERE f.org_id = $1 AND at.type_name <> 'vuln-exposure'
 		 ORDER BY at.created_at DESC LIMIT 25`, orgID)
 	if err != nil {
 		return sum, err

@@ -76,6 +76,16 @@ const SwaggerJSON = `{
         }
       }
     },
+    "/exposure/ledger": {
+      "get": {
+        "summary": "The exposure ledger: the server-written trail of vuln-exposure attestations, for export as signed audit packs",
+        "responses": {
+          "200": {
+            "description": "flow_id, trail_id (current segment), count, and trails (trail_id, name, count per segment). Creates the flow and first trail if missing."
+          }
+        }
+      }
+    },
     "/vex": {
       "post": {
         "summary": "Record a VEX statement (product '' or an artifact sha256, optional subcomponent purl)",
