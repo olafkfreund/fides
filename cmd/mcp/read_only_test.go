@@ -48,17 +48,25 @@ func TestMCPReadOnlyStdio(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name, env, flag, protocol string
-		invalidMode               bool
-		readOnly                  bool
+		name, readOnlyEnv, writeEnv, token, protocol string
+		flags                                        []string
+		fatal, stderr                                string
+		readOnly                                     bool
 	}{
-		{name: "default"},
-		{name: "environment", env: "true", readOnly: true},
-		{name: "flag overrides false", env: "false", flag: "--read-only", readOnly: true},
-		{name: "flag overrides true", env: "true", flag: "--read-only=false"},
-		{name: "flag overrides invalid", env: "invalid", flag: "--read-only", readOnly: true},
-		{name: "invalid environment", env: "invalid", invalidMode: true},
-		{name: "legacy protocol", protocol: "2024-11-05"},
+		{name: "default", readOnly: true},
+		{name: "write env", writeEnv: "true"},
+		{name: "write flag", flags: []string{"--write"}},
+		{name: "write flag overrides env", writeEnv: "true", flags: []string{"--write=false"}, readOnly: true},
+		{name: "read-only beats write", flags: []string{"--write", "--read-only"}, readOnly: true},
+		{name: "read-only env beats write env", readOnlyEnv: "true", writeEnv: "true", readOnly: true},
+		{name: "read-only false alone", readOnlyEnv: "false", stderr: "FIDES_MCP_WRITE", readOnly: true},
+		{name: "invalid write env", writeEnv: "maybe", fatal: "FIDES_MCP_WRITE must be a boolean"},
+		{name: "invalid read-only env", readOnlyEnv: "invalid", fatal: "FIDES_MCP_READ_ONLY must be a boolean"},
+		{name: "read-only flag overrides false env", readOnlyEnv: "false", flags: []string{"--read-only"}, readOnly: true},
+		{name: "read-only flag overrides invalid env", readOnlyEnv: "invalid", flags: []string{"--read-only"}, readOnly: true},
+		{name: "static token", token: "static-server-token", fatal: "must be a service-account key"},
+		{name: "service-account key", token: "fides_abc_def", flags: []string{"--write"}},
+		{name: "legacy protocol", protocol: "2024-11-05", readOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -67,6 +75,16 @@ func TestMCPReadOnlyStdio(t *testing.T) {
 				mu.Lock()
 				requests = append(requests, r.Method+" "+r.URL.Path)
 				mu.Unlock()
+				if got := r.Header.Get("X-Fides-Client"); got != "fides-mcp" {
+					t.Errorf("%s %s: X-Fides-Client = %q, want fides-mcp", r.Method, r.URL.Path, got)
+				}
+				wantAuth := ""
+				if tc.token != "" {
+					wantAuth = "Bearer " + tc.token
+				}
+				if got := r.Header.Get("Authorization"); got != wantAuth {
+					t.Errorf("%s %s: unexpected Authorization header", r.Method, r.URL.Path)
+				}
 				_, _ = io.WriteString(w, "[]")
 			}))
 			defer server.Close()
@@ -97,24 +115,28 @@ func TestMCPReadOnlyStdio(t *testing.T) {
 			send(len(tools)+3, "tools/call", map[string]string{"name": "unknown"})
 
 			processArgs := []string{"-test.run=^TestMCPReadOnlyStdio$", "--"}
-			if tc.flag != "" {
-				processArgs = append(processArgs, tc.flag)
-			}
+			processArgs = append(processArgs, tc.flags...)
 			cmd := exec.CommandContext(t.Context(), os.Args[0], processArgs...)
-			cmd.Env = append(os.Environ(), "FIDES_MCP_READ_ONLY_TEST_PROCESS=1", "FIDES_MCP_READ_ONLY="+tc.env,
-				"FIDES_SERVER_URL="+server.URL, "FIDES_API_TOKEN=", "FIDES_ORG_ID=")
+			cmd.Env = append(os.Environ(), "FIDES_MCP_READ_ONLY_TEST_PROCESS=1", "FIDES_MCP_READ_ONLY="+tc.readOnlyEnv,
+				"FIDES_MCP_WRITE="+tc.writeEnv, "FIDES_SERVER_URL="+server.URL, "FIDES_API_TOKEN="+tc.token, "FIDES_ORG_ID=")
 			cmd.Stdin = &input
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			output, err := cmd.Output()
-			if tc.invalidMode {
-				if err == nil || len(output) != 0 || !strings.Contains(stderr.String(), "FIDES_MCP_READ_ONLY must be a boolean") {
-					t.Fatalf("invalid mode returned %v, stdout %q, stderr %q", err, output, stderr.String())
+			if tc.fatal != "" {
+				if err == nil || len(output) != 0 || !strings.Contains(stderr.String(), tc.fatal) {
+					t.Fatalf("fatal case returned %v, stdout %q, stderr %q", err, output, stderr.String())
+				}
+				if tc.token != "" && strings.Contains(stderr.String(), tc.token) {
+					t.Fatal("stderr leaked the token")
 				}
 				return
 			}
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("%v, stderr %q", err, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.stderr) {
+				t.Errorf("stderr %q does not contain %q", stderr.String(), tc.stderr)
 			}
 			decoder := json.NewDecoder(bytes.NewReader(output))
 			read := func(id int, result any) {
@@ -177,7 +199,8 @@ func TestMCPReadOnlyStdio(t *testing.T) {
 					if result.IsError || len(result.Content) != 1 || result.Content[0].Text != "[]" {
 						t.Errorf("%s call failed: %+v", tool.name, result)
 					}
-				} else if !result.IsError || len(result.Content) != 1 || !strings.Contains(result.Content[0].Text, "read-only") {
+				} else if !result.IsError || len(result.Content) != 1 || !strings.Contains(result.Content[0].Text, "read-only") ||
+					!strings.Contains(result.Content[0].Text, "FIDES_MCP_WRITE") {
 					t.Errorf("%s was not rejected in read-only mode: %+v", tool.name, result)
 				}
 			}
