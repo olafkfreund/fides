@@ -3,6 +3,7 @@ package gitstatus
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -335,7 +336,7 @@ func TestSinkGateErrorFails(t *testing.T) {
 	srv, got := recordingProvider(t, ProviderGitHub)
 	boom := fmt.Errorf("gate unavailable")
 	s := gateSink(srv, ProviderGitHub, func(context.Context, uuid.UUID, uuid.UUID, string, func(GateResult) error) error { return boom })
-	if err := s.Deliver(context.Background(), trailEvent(TrailChangedEventType, nil)); err != boom {
+	if err := s.Deliver(context.Background(), trailEvent(TrailChangedEventType, nil)); !errors.Is(err, boom) {
 		t.Fatalf("Deliver = %v, want %v", err, boom)
 	}
 	if len(*got) != 0 {
