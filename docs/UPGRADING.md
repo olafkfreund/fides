@@ -35,6 +35,13 @@ that can bite an existing deployment get written down.
   flag); it starts in write mode again, so add `--read-only` to keep reads
   only.
 
+## Artifacts stay on their trail
+
+- A digest bound to one trail and reported into another now gets `409` with the bound trail's id, and nothing changes.
+- Same-trail re-reports and replays are unchanged, and a report without `--trail` no longer clears the binding.
+- A pipeline that rebuilds identical bytes on a new commit (see `docs/ci-provenance.md`, "stable across content-identical rebuilds") should skip the report, or attest against the trail named in the `409`.
+- Bindings moved before this release are not detected.
+
 ## Impact and CRA incident scope
 
 - **Running environments only (#579).** `fides impact`, `GET /api/v1/impact`
