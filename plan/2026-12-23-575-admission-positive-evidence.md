@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 575
 spec: spec/2026-12-23-575-admission-positive-evidence.md
 tiers:
