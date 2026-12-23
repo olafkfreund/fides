@@ -1,6 +1,8 @@
 # Reference ValidatingWebhookConfiguration for the Fides image-compliance gate.
 # It calls the Fides server's /api/v1/admission/validate/<token>, which denies
-# Pods whose image digests are unregistered (shadow) or non-compliant in Fides.
+# Pods whose image digests are unregistered (shadow) or non-compliant in Fides,
+# and, with FIDES_ADMISSION_STRICT=enforce, images that are unpinned or have no
+# attestations.
 #
 # PREREQUISITES (this file is a template — adapt before applying):
 #   1. TLS: admission webhooks require HTTPS. The Fides server serves plain HTTP
@@ -12,6 +14,9 @@
 #   2. Server env: set FIDES_ADMISSION_ORG_ID=<tenant uuid> and
 #      FIDES_ADMISSION_MODE=enforce (default "audit" only warns). In enforce mode
 #      an invalid FIDES_ADMISSION_ORG_ID denies every Pod.
+#      FIDES_ADMISSION_STRICT (default "audit") only logs unpinned images and
+#      images without attestations as would-deny; set it to "enforce" once the
+#      would-deny counts for your namespaces reach zero. See docs/UPGRADING.md.
 #   3. Server env: set FIDES_ADMISSION_TOKEN to at least 32 random characters
 #      (e.g. `openssl rand -hex 32`) and put the same value in service.path below.
 #      Once it is set, the tokenless path returns 404. See docs/UPGRADING.md.
