@@ -147,7 +147,7 @@ func TestMCPComplianceIntegration(t *testing.T) {
 	send(5, "tools/call", map[string]any{"name": "check_compliance", "arguments": map[string]string{"artifact_sha256": errorDigest}})
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMCPComplianceIntegration$")
-	cmd.Env = append(os.Environ(), "FIDES_MCP_TEST_PROCESS=1", "FIDES_MCP_WRITE=true", "FIDES_SERVER_URL="+server.URL,
+	cmd.Env = append(os.Environ(), "FIDES_MCP_TEST_PROCESS=1", "FIDES_MCP_READ_ONLY=", "FIDES_MCP_WRITE=true", "FIDES_SERVER_URL="+server.URL,
 		"FIDES_API_TOKEN="+writerKey)
 	cmd.Stdin = &input
 	cmd.Stderr = os.Stderr
@@ -239,7 +239,7 @@ func TestMCPComplianceIntegration(t *testing.T) {
 	input.Reset()
 	send(1, "tools/call", map[string]any{"name": "report_attestation", "arguments": report})
 	readOnlyRun := exec.Command(os.Args[0], "-test.run=^TestMCPComplianceIntegration$")
-	readOnlyRun.Env = append(os.Environ(), "FIDES_MCP_TEST_PROCESS=1", "FIDES_MCP_WRITE=true", "FIDES_SERVER_URL="+server.URL,
+	readOnlyRun.Env = append(os.Environ(), "FIDES_MCP_TEST_PROCESS=1", "FIDES_MCP_READ_ONLY=", "FIDES_MCP_WRITE=true", "FIDES_SERVER_URL="+server.URL,
 		"FIDES_API_TOKEN="+readOnlyKey)
 	readOnlyRun.Stdin = &input
 	readOnlyRun.Stderr = os.Stderr

@@ -15,11 +15,14 @@ that can bite an existing deployment get written down.
   writes. To turn writes on, remove `--read-only` from `args` and unset
   `FIDES_MCP_READ_ONLY`, which still win, and prefer the env variable over
   `--write`.
-- **Service-account keys only.** `fides-mcp` refuses to start with the
-  server's static `FIDES_API_TOKEN`, which acts as Admin. Issue a
-  read-only Viewer key for reads, or a Writer key for write mode (see
-  [mcp-server.md](mcp-server.md)). The CLI and CI keep using the static
-  token unchanged.
+- **Service-account keys only.** `fides-mcp` refuses to start when
+  `FIDES_API_TOKEN` does not start with `fides_`, which catches the
+  server's static token, the one that acts as Admin. This is a prefix check,
+  not credential validation: a static token that happens to start with
+  `fides_` passes it, and an API without this release still treats it as
+  Admin. Issue a read-only Viewer key for reads, or a Writer key for write
+  mode (see [mcp-server.md](mcp-server.md)). The CLI and CI keep using the
+  static token unchanged.
 - **Never Admin through `fides-mcp`.** The API treats an Admin credential
   presented by `fides-mcp` as Writer, and never lets it record approvals on
   someone's behalf. So `create_flow` returns 403: create flows in the

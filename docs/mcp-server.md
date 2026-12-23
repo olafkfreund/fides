@@ -76,14 +76,22 @@ ServiceNow change status and CMDB search need write mode because they can
 request a ServiceNow OAuth token. ServiceNow grounding remains available in
 read-only mode.
 
-`fides-mcp` accepts only service-account keys (`fides_…`) and refuses to
-start with the server's static token, which acts as Admin. For write mode,
+`fides-mcp` refuses to start when `FIDES_API_TOKEN` does not start with
+`fides_`, which catches the server's static token, the one that acts as
+Admin. This is a prefix check, not credential validation: a static token
+that starts with `fides_` passes it, and an API without the Writer cap
+below still treats it as Admin. Use a service-account key. For write mode,
 use a separate Writer key and configure the client to ask for approval on
 write calls. The API treats any Admin credential presented by `fides-mcp`
 as Writer and never lets it record approvals on someone's behalf; this cap
-lives in the API, so upgrade the API before `fides-mcp`. MCP tool
-annotations describe tool behavior to the client. The server and API
-enforce access independently.
+lives in the API, so upgrade the API before `fides-mcp`.
+
+To roll back, downgrade `fides-mcp` before the API. Remove `--write` first:
+an older `fides-mcp` exits on the unknown flag. The older binary starts in
+write mode, so add `--read-only` to stay read-only.
+
+MCP tool annotations describe tool behavior to the client. The server and
+API enforce access independently.
 
 ## Tools
 
