@@ -7,6 +7,21 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Exposure matching (off by default)
+
+`FIDES_EXPOSURE_MATCH_ENABLED=true`, with the vulnerability feeds on, starts a
+job that matches SBOM components and tracks running exposure. Nothing changes
+until you set it.
+
+- **The first run is a burst.** It queues one `exposure.opened` for every
+  current exposure. Webhooks with no event filter and SIEM forwarders receive
+  them all.
+- **Some episodes stay open on purpose.** While a service runs an artifact with
+  no digest, or with neither an SBOM nor findings, its episodes are not
+  reported closed. Upload the SBOM to let them close.
+- **Turning it off freezes the state.** Open episodes and `osv` findings stay
+  as they were; no `exposure.closed` is sent.
+
 ## Approvals are append-only and can require a human
 
 - **Always on: approvals are an append-only, hash-chained log.** A repeated
