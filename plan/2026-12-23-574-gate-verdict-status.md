@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 574
 spec: spec/2026-12-23-574-gate-verdict-status.md
 tiers:
