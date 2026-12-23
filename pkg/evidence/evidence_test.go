@@ -1,6 +1,13 @@
 package evidence
 
-import "testing"
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestParseJUnit(t *testing.T) {
 	xml := []byte(`<testsuites>
@@ -297,5 +304,231 @@ func TestParseSLSAMissingRunDetailsAndBuildDefinition(t *testing.T) {
 func TestParseSLSAInvalidJSON(t *testing.T) {
 	if _, err := Parse("slsa", []byte("not json")); err == nil {
 		t.Fatalf("invalid json must error")
+	}
+}
+
+// legacyJSON marshals the real Result and drops the #581 key, leaving the
+// legacy keys (format, compliant, summary, findings) exactly as serialized.
+func legacyJSON(t *testing.T, r Result) string {
+	t.Helper()
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	delete(m, "vulnerabilities")
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("re-marshal: %v", err)
+	}
+	return string(out)
+}
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	return b
+}
+
+// TestLegacyFieldsGolden pins the legacy payload keys to their origin/main
+// serialization (#581): the literals were captured from the parsers before
+// the vulnerabilities key existed.
+func TestLegacyFieldsGolden(t *testing.T) {
+	cases := []struct {
+		format string
+		input  []byte
+		want   string
+	}{
+		{"trivy", readFixture(t, "trivy.json"), `{"compliant":false,"findings":["CRITICAL: CVE-2024-11111","CRITICAL: CVE-2024-11111","HIGH: CVE-2024-33333"],"format":"trivy","summary":{"critical":2,"high":1,"low":1,"medium":1,"total":5}}`},
+		{"snyk", readFixture(t, "snyk.json"), `{"compliant":false,"findings":["CRITICAL: Prototype Pollution (SNYK-JS-ACMELODASH-1111)","HIGH: Prototype Pollution (SNYK-JS-ACMEMINIMIST-2222)"],"format":"snyk","summary":{"critical":1,"high":1,"low":1,"medium":1,"total":4}}`},
+		{"sarif", readFixture(t, "sarif.json"), `{"compliant":false,"findings":["ERROR: acme/sql-injection (Query built from user input)","ERROR: acme/sql-injection (Query built from user input)","ERROR: acme/too-high (Out-of-range score)"],"format":"sarif","summary":{"error":3,"none":0,"note":2,"total":7,"warning":2}}`},
+		{"trivy", []byte(`{"Results":[]}`), `{"compliant":true,"format":"trivy","summary":{"critical":0,"high":0,"low":0,"medium":0,"total":0}}`},
+		{"snyk", []byte(`{"ok":true,"vulnerabilities":[]}`), `{"compliant":true,"format":"snyk","summary":{"critical":0,"high":0,"low":0,"medium":0,"total":0}}`},
+		{"sarif", []byte(`{"version":"2.1.0","runs":[]}`), `{"compliant":true,"format":"sarif","summary":{"error":0,"none":0,"note":0,"total":0,"warning":0}}`},
+	}
+	for i, c := range cases {
+		r, err := Parse(c.format, c.input)
+		if err != nil {
+			t.Fatalf("case %d %s: %v", i, c.format, err)
+		}
+		if got := legacyJSON(t, r); got != c.want {
+			t.Errorf("case %d %s legacy keys changed:\n got %s\nwant %s", i, c.format, got, c.want)
+		}
+	}
+}
+
+func TestNormalizeSeverity(t *testing.T) {
+	for in, want := range map[string]string{
+		"critical": "CRITICAL", " CRITICAL ": "CRITICAL",
+		"high": "HIGH", "Error": "HIGH",
+		"medium": "MEDIUM", "moderate": "MEDIUM", "warning": "MEDIUM",
+		"low": "LOW", "note": "LOW", "Negligible": "LOW",
+		"": "UNKNOWN", "none": "UNKNOWN", "unknown": "UNKNOWN", "bogus": "UNKNOWN",
+	} {
+		if got := NormalizeSeverity(in); got != want {
+			t.Errorf("NormalizeSeverity(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSeverityFromScore(t *testing.T) {
+	for _, c := range []struct {
+		score float64
+		want  string
+	}{
+		{10, "CRITICAL"}, {9.0, "CRITICAL"}, {8.9, "HIGH"}, {7.0, "HIGH"}, {6.9, "MEDIUM"},
+		{4.0, "MEDIUM"}, {3.9, "LOW"}, {0.1, "LOW"}, {0, "UNKNOWN"}, {-1, "UNKNOWN"},
+	} {
+		if got := severityFromScore(c.score); got != c.want {
+			t.Errorf("severityFromScore(%v) = %q, want %q", c.score, got, c.want)
+		}
+	}
+}
+
+func TestValidScore(t *testing.T) {
+	for _, c := range []struct {
+		score float64
+		want  bool
+	}{
+		{0, true}, {10, true}, {5.5, true}, {10.1, false}, {-0.1, false},
+		{math.NaN(), false}, {math.Inf(1), false}, {math.Inf(-1), false},
+	} {
+		if got := validScore(c.score); got != c.want {
+			t.Errorf("validScore(%v) = %v, want %v", c.score, got, c.want)
+		}
+	}
+}
+
+func TestAliasesOf(t *testing.T) {
+	if got := aliasesOf("CVE-1", "GHSA-b", "", "CVE-1", "GHSA-a", "GHSA-b"); !slices.Equal(got, []string{"GHSA-a", "GHSA-b"}) {
+		t.Errorf("aliasesOf = %v", got)
+	}
+	if got := aliasesOf("CVE-1", "CVE-1", ""); got != nil {
+		t.Errorf("aliasesOf with nothing left = %#v, want nil", got)
+	}
+}
+
+// vulnWire marshals the real Result and returns its "vulnerabilities" value
+// as sent on the wire ("" when the key is absent), so JSON tags are tested.
+func vulnWire(t *testing.T, r Result) string {
+	t.Helper()
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	return string(m["vulnerabilities"])
+}
+
+func checkVulnWire(t *testing.T, format, fixture string, want []string) {
+	t.Helper()
+	r, err := Parse(format, readFixture(t, fixture))
+	if err != nil {
+		t.Fatalf("%s: %v", format, err)
+	}
+	if got, w := vulnWire(t, r), "["+strings.Join(want, ",")+"]"; got != w {
+		t.Errorf("%s vulnerabilities wire JSON:\n got %s\nwant %s", format, got, w)
+	}
+}
+
+func TestParseTrivyVulnerabilities(t *testing.T) {
+	checkVulnWire(t, "trivy", "trivy.json", []string{
+		`{"id":"CVE-2023-22222","package":"acme-tar","purl":"pkg:deb/debian/acme-tar@1.34-2?arch=amd64\u0026distro=debian-12.8","installed":"1.34-2","severity":"LOW"}`,
+		// Two packages with the same CVE: two entries, ordered by PURL.
+		`{"id":"CVE-2024-11111","package":"acme-zlib-dev","purl":"pkg:deb/debian/acme-zlib-dev@1.2.11-1?arch=amd64\u0026distro=debian-12.8","installed":"1.2.11-1","fixed":"1.2.12-1","severity":"CRITICAL","cvss":9.8}`,
+		`{"id":"CVE-2024-11111","package":"acme-zlib","purl":"pkg:deb/debian/acme-zlib@1.2.11-1?arch=amd64\u0026distro=debian-12.8","installed":"1.2.11-1","fixed":"1.2.12-1","severity":"CRITICAL","cvss":9.8}`,
+		`{"id":"CVE-2024-33333","package":"acme-yaml","purl":"pkg:npm/acme-yaml@2.2.0","installed":"2.2.0","fixed":"2.2.2","severity":"HIGH","cvss":7.5}`,
+		`{"id":"GHSA-aaaa-bbbb-cccc","package":"acme-left-pad","purl":"pkg:npm/acme-left-pad@1.0.3","installed":"1.0.3","fixed":"1.0.4, 2.0.1","severity":"MEDIUM","cvss":5.3}`,
+	})
+}
+
+func TestParseSnykVulnerabilities(t *testing.T) {
+	checkVulnWire(t, "snyk", "snyk.json", []string{
+		// No cvssScore: no cvss key.
+		`{"id":"SNYK-JS-ACMEDEBUG-4444","package":"acme-debug","installed":"2.6.8","severity":"LOW"}`,
+		// ID stays the SNYK id; CVE and GHSA become aliases.
+		`{"id":"SNYK-JS-ACMELODASH-1111","aliases":["CVE-2024-44444","GHSA-dddd-eeee-ffff"],"package":"acme-lodash","installed":"4.17.20","fixed":"4.17.21","severity":"CRITICAL","cvss":9.1}`,
+		`{"id":"SNYK-JS-ACMEMINIMIST-2222","aliases":["CVE-2024-44444"],"package":"acme-minimist","installed":"1.2.5","fixed":"1.2.6,0.2.4","severity":"HIGH","cvss":7.3}`,
+		// A supplied cvssScore of 0 is kept.
+		`{"id":"SNYK-JS-ACMEQS-3333","package":"acme-qs","installed":"6.5.2","fixed":"6.5.3","severity":"MEDIUM","cvss":0}`,
+	})
+}
+
+func TestParseSARIFVulnerabilities(t *testing.T) {
+	checkVulnWire(t, "sarif", "sarif.json", []string{
+		// CVE in the message becomes the ID; "NaN" is no score, so the empty level (warning) decides.
+		`{"id":"CVE-2024-55555","severity":"MEDIUM","rule":"acme/vulnerable-dep"}`,
+		// -1 is out of range: level note decides.
+		`{"id":"acme/negative","severity":"LOW","rule":"acme/negative"}`,
+		// security-severity "9.8" decides over level error.
+		`{"id":"acme/sql-injection","severity":"CRITICAL","cvss":9.8,"rule":"acme/sql-injection"}`,
+		`{"id":"acme/sql-injection","severity":"CRITICAL","cvss":9.8,"rule":"acme/sql-injection"}`,
+		// note without the property: LOW.
+		`{"id":"acme/style","severity":"LOW","rule":"acme/style"}`,
+		// "11" is out of range: level error decides.
+		`{"id":"acme/too-high","severity":"HIGH","rule":"acme/too-high"}`,
+		`{"id":"acme/xss","severity":"MEDIUM","cvss":6.1,"rule":"acme/xss"}`,
+	})
+}
+
+func TestCleanReportsOmitVulnerabilities(t *testing.T) {
+	for format, in := range map[string]string{
+		"trivy": `{"Results":[]}`,
+		"snyk":  `{"ok":true,"vulnerabilities":[]}`,
+		"sarif": `{"version":"2.1.0","runs":[]}`,
+	} {
+		r, err := Parse(format, []byte(in))
+		if err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+		b, _ := json.Marshal(r)
+		if strings.Contains(string(b), "vulnerabilities") {
+			t.Errorf("%s clean payload has a vulnerabilities key: %s", format, b)
+		}
+	}
+}
+
+func TestParseGrype(t *testing.T) {
+	r, err := Parse("grype", readFixture(t, "grype.json"))
+	if err != nil {
+		t.Fatalf("Parse grype: %v", err)
+	}
+	// Trivy-shaped legacy keys: CRITICAL/HIGH findings by primary id; Negligible counts in no bucket.
+	wantLegacy := `{"compliant":false,"findings":["CRITICAL: CVE-2024-66666","CRITICAL: CVE-2024-66666","HIGH: GHSA-gggg-hhhh-iiii"],"format":"grype","summary":{"critical":2,"high":1,"low":1,"medium":1,"total":6}}`
+	if got := legacyJSON(t, r); got != wantLegacy {
+		t.Errorf("grype legacy keys:\n got %s\nwant %s", got, wantLegacy)
+	}
+	checkVulnWire(t, "grype", "grype.json", []string{
+		`{"id":"CVE-2022-12345","package":"acme-busybox","purl":"pkg:apk/alpine/acme-busybox@1.36.1-r0","installed":"1.36.1-r0","severity":"LOW"}`,
+		`{"id":"CVE-2023-99999","package":"acme-bash","installed":"5.2.26-r0","severity":"LOW"}`,
+		// Same CVE in two packages; a related id equal to the ID is not an alias.
+		`{"id":"CVE-2024-66666","package":"acme-openssl-libs","purl":"pkg:apk/alpine/acme-openssl-libs@3.0.1-r0?arch=x86_64\u0026distro=alpine-3.20","installed":"3.0.1-r0","fixed":"3.0.2-r0","severity":"CRITICAL","cvss":9.8}`,
+		`{"id":"CVE-2024-66666","package":"acme-openssl","purl":"pkg:apk/alpine/acme-openssl@3.0.1-r0?arch=x86_64\u0026distro=alpine-3.20","installed":"3.0.1-r0","fixed":"3.0.2-r0","severity":"CRITICAL","cvss":9.8}`,
+		`{"id":"CVE-2024-88888","package":"acme-curl","purl":"pkg:apk/alpine/acme-curl@8.9.0-r0","installed":"8.9.0-r0","severity":"MEDIUM"}`,
+		`{"id":"GHSA-gggg-hhhh-iiii","aliases":["CVE-2024-77777"],"package":"acme-express","purl":"pkg:npm/acme-express@4.19.1","installed":"4.19.1","fixed":"4.19.2,5.0.1","severity":"HIGH","cvss":7.5}`,
+	})
+}
+
+func TestParseGrypeFailsClosed(t *testing.T) {
+	r, err := ParseGrype([]byte(`{"matches":[]}`))
+	if err != nil {
+		t.Fatalf("empty matches must parse: %v", err)
+	}
+	if b, _ := json.Marshal(r); !r.Compliant || r.Summary["total"] != 0 || strings.Contains(string(b), "vulnerabilities") {
+		t.Fatalf("empty matches must be a clean report: %s", b)
+	}
+	for _, bad := range []string{`{}`, `{"Results":[]}`, `{"matches":null}`, `{"matches":{}}`, `[]`, `not json`} {
+		if _, err := Parse("grype", []byte(bad)); err == nil {
+			t.Errorf("Parse(grype, %s) must fail", bad)
+		}
 	}
 }

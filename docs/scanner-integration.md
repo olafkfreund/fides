@@ -12,16 +12,23 @@ every piece already exists.
 ## What Fides ingests
 
 `fides attest <format> --file <report>` understands: `junit`, `snyk`, `trivy`,
-`sarif`, `slsa`, `sbom` (CycloneDX **and** SPDX, auto-detected). That covers the
+`grype`, `sarif`, `slsa`, `sbom` (CycloneDX **and** SPDX, auto-detected). That covers the
 common scanners directly or via SARIF/SBOM:
 
 | Scanner | Emit | Record with |
 |---------|------|-------------|
 | Trivy | `trivy image -f json` | `fides attest trivy --file report.json` |
-| Grype | `grype -o sarif` | `fides attest sarif --file report.sarif` |
+| Grype | `grype -o json` | `fides attest grype --file report.json` |
 | Snyk | `snyk test --json` | `fides attest snyk --file report.json` |
 | Syft | `syft -o cyclonedx-json` / `spdx-json` | `fides attest sbom --file sbom.json` |
 | Bomly | `bomly scan -o cyclonedx=sbom.cdx.json` | `fides attest sbom --file sbom.cdx.json` |
+
+Trivy, Snyk, SARIF and Grype payloads also carry `vulnerabilities[]`: every
+finding at every severity, with `id`, `aliases`, `package`, `purl`,
+`installed`, `fixed`, `severity`, `cvss` and `rule` where the scanner gives
+them. `findings[]`, `summary` and `compliant` are unchanged, so existing jq
+gates keep working. The impact index below still reads `findings[]`: only
+critical and high findings whose primary id is a CVE reach it for now.
 
 Recorded vuln scans also feed the **CVE → environment impact** index
 (`fides impact --cve CVE-2021-44228`) and VEX suppression — things a one-shot

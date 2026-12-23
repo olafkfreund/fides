@@ -468,9 +468,50 @@ CLI.
 
 ## Deviations
 
-None yet.
+- Step 1: `evidence_test.go` had a one-line `import "testing"`; the new tests
+  need `encoding/json`, `math`, `os`, `slices` and `strings`, so that line
+  became an import block. It is the only removed line in the test diff
+  (`git diff origin/main -- pkg/evidence/evidence_test.go | grep '^-[^-]'`
+  prints `-import "testing"`); no existing test body or expectation changed.
+- Step 4: `TestParseGrype` compares the serialized `Result` (legacy keys via
+  `legacyJSON` plus the `vulnerabilities` wire JSON) instead of
+  `reflect.DeepEqual` on the struct. That covers every field the payload
+  carries and also tests the JSON tags.
+- Step 5: like `TestSBOMIngestionIntegration`, the ingest test calls
+  `handleReportAttestation` directly rather than going through the router.
+  The red was taken per registration: with neither edit both tests failed,
+  with only `vulnScanTypes` the ingest test passed and backfill still
+  failed, and with both edits both passed.
+- Step 5: the two `impact.go` comments that list the scan types (`:22`,
+  `:227`) now say `trivy/snyk/sarif/grype` too.
 
 ## Evidence
+
+- 1: `go test ./pkg/evidence/ -run TestLegacyFieldsGolden -count=1` → ok on unchanged evidence.go (goldens captured from origin/main parsers)
+- 2 red: `go test ./pkg/evidence/ -run 'Severity|Score|AliasesOf|TestLegacyFieldsGolden' -count=1` → build failed: undefined: aliasesOf (and the other helpers)
+- 2: `go test ./pkg/evidence/ -run 'Severity|Score|AliasesOf|TestLegacyFieldsGolden' -count=1` → ok
+- 3 red: `go test ./pkg/evidence/ -run Vulnerabilities -count=1` → FAIL: TestParseTrivyVulnerabilities, TestParseSnykVulnerabilities, TestParseSARIFVulnerabilities (vulnerabilities key absent)
+- 3: `go test ./pkg/evidence/ -count=1` → ok (golden, existing and new tests)
+- 3: `git diff origin/main -- pkg/evidence/evidence_test.go | grep '^-[^-]'` → only `-import "testing"` (see Deviations)
+- 4 red: `go test ./pkg/evidence/ -count=1` → build failed: undefined: ParseGrype
+- 4: `go test ./pkg/evidence/ -count=1` → ok (TestParseGrype, TestParseGrypeFailsClosed)
+- 4: `go test ./pkg/evidence/ -run '^$' -fuzz '^FuzzParseGrype$' -fuzztime 20000x` → PASS, 20026 execs
+- 5 red: `go test -p 1 -count=1 ./pkg/api/ -run 'TestGrype(ImpactIngest|Backfill)Integration' -v` with FIDES_TEST_DB_DSN on port 55476 → both FAIL: artifact_vulnerabilities rows for the grype CVE = 0, want 1
+- 5 red: same command with only the vulnScanTypes edit → TestGrypeImpactIngestIntegration PASS, TestGrypeBackfillIntegration FAIL
+- 5: same command with both edits → ok, both PASS
+- 6 red: `git show origin/main:docs/scanner-integration.md | grep -c 'fides attest grype'` → 0
+- 6: `markdownlint-cli2 docs/scanner-integration.md docs/cli-reference.md web/cli-reference.md docs/UPGRADING.md` → 0 error(s)
+- 6: `scripts/check-docs-web-parity.sh` → exit 0
+- 6: `grep -c 'fides attest grype' docs/scanner-integration.md` → 1; vulnerabilities[] in docs/scanner-integration.md 1 and docs/UPGRADING.md 2; grype in each cli-reference.md 3; 'pin the previous CLI' in docs/UPGRADING.md 2; `diff docs/cli-reference.md web/cli-reference.md` → no output
+- 7: `go build ./... && go vet ./... && go test -p 1 -count=1 ./...` → exit 0, 32 packages ok
+- 7: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high ./...` → Issues: 0
+- 7: `go test -p 1 -count=1 -timeout 30m ./pkg/api/ -run 'Integration|EndToEnd|TestCVEImpactIndexWithVEX|TestBackfillVulnerabilities' -v` with FIDES_TEST_DB_DSN on port 55476 → ok, 46 PASS, 0 FAIL
+- O1: `go test ./pkg/evidence/ -count=1 -v` → TestParseTrivyVulnerabilities, TestParseSnykVulnerabilities, TestParseSARIFVulnerabilities, TestParseGrype PASS
+- O2: `go test ./pkg/evidence/ -run TestLegacyFieldsGolden -count=1` → ok before step 2 and after step 4
+- O3: `go test -p 1 -count=1 ./pkg/api/ -run 'TestGrype(ImpactIngest|Backfill)Integration' -v` → both PASS, each red without its registration
+- O4: `grep -n FuzzParseGrype .github/workflows/go-build.yml` → 57:          fuzz ./pkg/evidence FuzzParseGrype
+- O5: `scripts/check-docs-web-parity.sh` → exit 0, plus the step 6 greps
+- O6: `grep -c 'pin the previous CLI' docs/UPGRADING.md` → 2
 
 ## Review triage
 
