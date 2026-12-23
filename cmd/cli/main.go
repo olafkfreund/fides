@@ -168,7 +168,7 @@ func printUsage() {
 	fmt.Println("  artifact report  Record a build artifact fingerprint (SHA256)")
 	fmt.Println("  attest           Report custom evidence, a junit/snyk/trivy/slsa/sbom report, or ingest GitHub/GitLab")
 	fmt.Println("                   native provenance (fides attest junit --file ... | fides attest fetch --provider github ...)")
-	fmt.Println("  attestation-type Manage type definitions (create|list|get|update|delete)")
+	fmt.Println("  attestation-type Manage type definitions (create|list|get|update|delete|schemaless)")
 	fmt.Println("  replay           Submit queued evidence using its original Fides endpoint and credential")
 	fmt.Println("  assert           Check compliance by artifact digest (--sha256)")
 	fmt.Println("  verify-image     Verify a container image's cosign signature (deploy gate; exits 2 on failure)")

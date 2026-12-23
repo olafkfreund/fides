@@ -16,7 +16,7 @@ import (
 
 func applyAttestationValidationMigration(t *testing.T, pool *sql.DB) {
 	t.Helper()
-	for _, name := range []string{"0029_attestation_validation_errors.sql", "0034_attestation_evidence_commitments.sql"} {
+	for _, name := range []string{"0029_attestation_validation_errors.sql", "0034_attestation_evidence_commitments.sql", "0035_tenant_attestation_settings.sql"} {
 		migration, err := os.ReadFile("../../pkg/db/migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

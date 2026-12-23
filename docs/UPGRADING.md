@@ -7,6 +7,42 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Strict attestation schemas
+
+A new tenant setting, `strict_attestation_schemas`, makes unchecked evidence
+fail (#572). It is off by default, and nothing changes until an Admin turns
+it on.
+
+- **What it does.** With the setting on, an attestation reported through
+  `POST /api/v1/attestations` whose type has neither a JSON Schema nor jq
+  rules is stored non-compliant, with the validation error
+  `schema_missing`. Today such evidence counts as compliant, even a
+  `fides attest junit` payload that says `"compliant": false`.
+- **Read the report first.** Run `fides attestation-type schemaless`, or
+  call `GET /api/v1/attestation-types/schemaless`. For each listed type,
+  register a JSON Schema or a jq rule. The rule `.compliant == true` covers
+  the CLI's normalized `junit`, `trivy` and `snyk` payloads.
+- **The report lists candidates, not a prediction.** Its trails are those
+  on which the type is met today. Its controls are those that require the
+  type, but a control that is waived, or already failing or missing
+  another type, does not change verdict.
+- **Turn it on** with `POST /api/v1/tenant/attestation-settings` and the
+  body `{"strict_attestation_schemas": true}` (Admin). Turn it off the
+  same way with `false`.
+- **Upgrade every ingest replica first.** A replica still on an older
+  release ignores the setting.
+- **New attestations only.** Stored verdicts are never rewritten. A trail
+  keeps passing on old evidence until a new attestation of that type lands
+  on it. An ingest already in flight when the setting changes may still
+  record under the old value.
+- **Exempt types.** Server-written types and `code.authorship` (which has
+  its own built-in check) are never affected. The report may list
+  `slsa-provenance` rows written by `fides attest fetch`, which the setting
+  never changes.
+- **Rolling back.** The stored setting survives a rollback, and a later
+  roll-forward applies it again. Clear it before rolling back if it must
+  stay off.
+
 ## Reserved attestation types
 
 `POST /api/v1/attestations` now refuses five attestation types with

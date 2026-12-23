@@ -495,9 +495,39 @@ Decisions (spec D1–D5):
 
 ## Deviations
 
-None yet.
+- **Step 2 and step 4 tests set the flag by SQL upsert, not through the
+  step 1 endpoint** (`strictFixture.setStrict`). Case 9 needs the other
+  tenant's flag, which the fixture has no Admin session for, and one helper
+  keeps the cases uniform. `TestIntegrationAttestationSettings` proves the
+  endpoint itself, including persistence and tenant scope.
 
 ## Evidence
+
+- 1: pkg/db/migrations/0035_tenant_attestation_settings.sql
+- 1: pkg/api/strict_schemas.go
+- 1: pkg/api/strict_schemas_integration_test.go
+- 1 red: `go test -p 1 ./pkg/api/ -run '^(TestIntegrationAttestationSettings|TestIntegrationAttestationSettingsRLS)$' -count=1 -v -timeout 30m` (FIDES_TEST_DB_DSN on postgres:15-alpine :55472, before the code) → FAIL: settings GET got `404 page not found`; RLS test `open ../../pkg/db/migrations/0035_tenant_attestation_settings.sql: no such file or directory`
+- 1: `go test -p 1 ./pkg/api/ ./pkg/db/ -run '^(TestIntegrationAttestationSettings|TestIntegrationAttestationSettingsRLS|TestEveryOrgScopedTableHasAnRLSPolicyIntegration|TestMutationAuthorizationIntegration)$' -count=1 -v -timeout 30m` → PASS all four (RLS coverage "40 of 43 org-scoped tables have a policy, 0 in the known backlog"); `go test ./pkg/api -run '^TestMutationRouteInventory$' -count=1` → ok
+- 2: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` (before step 3) → FAIL exactly as planned: subtests 2, 3, 4a fail (`got {compliant:true reasons:[]}`), 8 fails at the post-flip strict report (its passed-before and passed-after-flip assertions pass); 1, 4b, 5, 6, 7, 9 PASS
+- 3 red: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` (before step 3) → FAIL on subtests 2, 3, 4a, 8, as recorded for step 2
+- 3: pkg/api/ingest_handlers.go
+- 3: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` → PASS, all 10 subtests
+- 4: `go test -p 1 ./pkg/api/ -run '^TestIntegrationSchemalessReport$' -count=1 -v -timeout 30m` before the handler → FAIL `expected HTTP 200, got 400 invalid attestation type id`; after → PASS
+- 4: `go test ./cmd/cli -run AttestationType -count=1` → FAIL `usage: fides attestation-type <create|list|get|update|delete> [flags]` before, ok after
+- 4: cmd/cli/attestation_types.go
+- 4: cmd/cli/main.go
+- 5: pkg/api/swagger.go
+- 5: docs/UPGRADING.md
+- 5: `go test ./pkg/api -run 'OpenAPI|Documented|Swagger' -count=1 -v` → TestEveryRouteIsDocumented FAIL before the entries, all PASS after; `bash scripts/check-docs-web-parity.sh` → "docs/ and web/ document the same sections.", rc 0; `grep -c '"/attestation-types/schemaless"\|"/tenant/attestation-settings"' pkg/api/swagger.go` → 2; `grep -n -E '^## (Strict attestation schemas|Reserved attestation types)' docs/UPGRADING.md` → 10 and 46; `markdownlint-cli2 docs/UPGRADING.md docs/cli-reference.md docs/features.md web/cli-reference.md web/features.md` → 0 errors
+- 3: `go test -p 1 -count=1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (the step 6 run, a superset of the step 3 regression command) → all 5 packages ok, no FAIL or SKIP; no existing test changed verdict
+- 6: `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` (FIDES_TEST_DB_DSN unset) → rc 0, 32 packages ok
+- 6: `go test -p 1 -count=1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (keyword DSN, postgres:15-alpine :55472) → rc 0, all 5 packages ok, 62 top-level PASS, 0 FAIL, 0 SKIP
+- 6: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high -quiet ./...` → rc 0, no issues
+- O1: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` → PASS subtests 2, 3, 4a
+- O2: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` → PASS subtest 1
+- O3: `go test -p 1 ./pkg/api/ -run '^TestIntegrationSchemalessReport$' -count=1 -v -timeout 30m` → PASS
+- O4: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` → PASS subtests 6, 7
+- O5: `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m` → PASS subtest 8
 
 ## Review triage
 
