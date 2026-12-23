@@ -54,6 +54,7 @@ jobs:
           fuzz ./pkg/evidence FuzzParseSBOM
           fuzz ./pkg/evidence FuzzParseJUnit
           fuzz ./pkg/evidence FuzzParseTrivy
+          fuzz ./pkg/evidence FuzzParseGrype
           fuzz ./pkg/evidence FuzzParseSARIF
           fuzz ./pkg/evidence FuzzParseSLSA
           fuzz ./pkg/evidence FuzzParseSnyk

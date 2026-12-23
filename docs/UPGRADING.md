@@ -7,6 +7,89 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Scanner payloads carry `vulnerabilities[]`
+
+- **New payload key.** `fides attest trivy|snyk|sarif` (and the new
+  `fides attest grype`) now add `vulnerabilities[]` to the payload: every
+  finding at every severity. `format`, `compliant`, `summary` and
+  `findings[]` are byte-identical to before, so jq rules that read those
+  keys are unaffected.
+- **Strict schemas: update first.** The server validates an attestation
+  JSON Schema against the whole payload. A schema on `trivy`, `snyk` or
+  `sarif` that sets `additionalProperties: false` turns a clean scan
+  non-compliant once the key appears. Allow `vulnerabilities` in the schema
+  before upgrading the CLI, or pin the previous CLI until you have.
+- **1 MiB schema limit.** On a type with a schema, a payload over 1 MiB
+  fails validation (`schema_work_limit`). Large scans grow by about 200
+  bytes per finding; if yours would cross the limit, pin the previous CLI
+  until the schema is dropped or the scan is split.
+- **Whole-object jq rules.** A rule that tests `keys` or `length` of the
+  whole payload sees one more key.
+
+## Strict attestation schemas
+
+A new tenant setting, `strict_attestation_schemas`, makes unchecked evidence
+fail (#572). It is off by default, and nothing changes until an Admin turns
+it on.
+
+- **What it does.** With the setting on, an attestation reported through
+  `POST /api/v1/attestations` whose type has neither a JSON Schema nor jq
+  rules is stored non-compliant, with the validation error
+  `schema_missing`. Today such evidence counts as compliant, even a
+  `fides attest junit` payload that says `"compliant": false`.
+- **Read the report first.** Run `fides attestation-type schemaless`, or
+  call `GET /api/v1/attestation-types/schemaless`. For each listed type,
+  register a JSON Schema or a jq rule. The rule `.compliant == true` covers
+  the CLI's normalized `junit`, `trivy` and `snyk` payloads.
+- **The report lists candidates, not a prediction.** Its trails are those
+  on which the type is met today. Its controls are those that require the
+  type, but a control that is waived, or already failing or missing
+  another type, does not change verdict.
+- **Turn it on** with `POST /api/v1/tenant/attestation-settings` and the
+  body `{"strict_attestation_schemas": true}` (Admin). Turn it off the
+  same way with `false`.
+- **Upgrade every ingest replica first.** A replica still on an older
+  release ignores the setting.
+- **New attestations only.** Stored verdicts are never rewritten. A trail
+  keeps passing on old evidence until a new attestation of that type lands
+  on it. An ingest already in flight when the setting changes may still
+  record under the old value.
+- **Exempt types.** Server-written types and `code.authorship` (which has
+  its own built-in check) are never affected. The report may list
+  `slsa-provenance` rows written by `fides attest fetch`, which the setting
+  never changes.
+- **Rolling back.** The stored setting survives a rollback, and a later
+  roll-forward applies it again. Clear it before rolling back if it must
+  stay off.
+
+## fides-mcp is read-only by default
+
+- **Write tools need an opt-in.** `fides-mcp` now lists and runs only read
+  tools unless you set `FIDES_MCP_WRITE=true` (or pass `--write`).
+  `--read-only=false` and `FIDES_MCP_READ_ONLY=false` no longer enable
+  writes. To turn writes on, remove `--read-only` from `args` and unset
+  `FIDES_MCP_READ_ONLY`, which still win, and prefer the env variable over
+  `--write`.
+- **Service-account keys only.** `fides-mcp` refuses to start when
+  `FIDES_API_TOKEN` does not start with `fides_`, which catches the
+  server's static token, the one that acts as Admin. This is a prefix check,
+  not credential validation: a static token that happens to start with
+  `fides_` passes it, and an API without this release still treats it as
+  Admin. Issue a read-only Viewer key for reads, or a Writer key for write
+  mode (see [mcp-server.md](mcp-server.md)). The CLI and CI keep using the
+  static token unchanged.
+- **Never Admin through `fides-mcp`.** The API treats an Admin credential
+  presented by `fides-mcp` as Writer, and never lets it record approvals on
+  someone's behalf. So `create_flow` returns 403: create flows in the
+  portal (**Create flow**) or with `POST /api/v1/flows` and an Admin
+  credential.
+- **Order.** The Writer cap lives in the API: a new `fides-mcp` against an
+  older API keeps the key's full role. Upgrade the API first, then
+  `fides-mcp`. Roll back `fides-mcp` first, then the API. Before running an
+  older `fides-mcp`, remove `--write` (the old binary exits on an unknown
+  flag); it starts in write mode again, so add `--read-only` to keep reads
+  only.
+
 ## Artifacts stay on their trail
 
 - A digest bound to one trail and reported into another now gets `409` with the bound trail's id, and nothing changes.

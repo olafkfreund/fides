@@ -18,7 +18,7 @@ It ships in the container image at `/usr/local/bin/fides-mcp`.
 } } }
 ```
 
-**Tools** — read + record provenance:
+**Tools** — read, plus record provenance with `FIDES_MCP_WRITE=true`:
 
 - `list_flows`, `list_environments`, `list_policies`
 - `check_compliance` — evaluate rules against an artifact SHA256

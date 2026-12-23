@@ -29,7 +29,8 @@ non-compliance — previously `1`.)
 | `fides attestation-type list` | List the organization's attestation types |
 | `fides attestation-type get\|delete --id <id>` | Inspect or delete an attestation type |
 | `fides attestation-type update --id <id> [--schema <file.json>\|--clear-schema]` | Update an attestation type, replace its schema, or remove its schema |
-| `fides attest junit\|snyk\|trivy\|slsa --trail <id> --file <report> [--name --artifact-sha]` | Parse a report into an attestation (SLSA in-toto provenance records under type `slsa-provenance`) |
+| `fides attestation-type schemaless` | List schema-less attestation types in use, with the trails and controls the strict setting may affect |
+| `fides attest junit\|snyk\|trivy\|grype\|sarif\|slsa --trail <id> --file <report> [--name --artifact-sha]` | Parse a report into an attestation (SLSA in-toto provenance records under type `slsa-provenance`) |
 | `fides attest sbom --file <bom.json> --artifact-sha <hex> [--trail <id> --name]` | Ingest a CycloneDX/SPDX SBOM (auto-detected); persists a component per package, linked to the artifact (`--trail` optional — resolved from the artifact) |
 | `fides attest fetch --trail <id> --artifact-sha <hex> [--provider github\|gitlab] [--repo <owner/repo>]` | Ingest platform-native GitHub/GitLab SLSA attestations for an artifact (records under type `slsa-provenance`) |
 | `fides attest authorship --trail <id> [--commit <ref>] [--reviewer <name>]` | Record a `code.authorship` attestation from the commit's git trailers (human vs AI-agent author, reviewer). AI-authored changes without a human reviewer are non-compliant, so a control requiring `code.authorship` holds the change gate |
@@ -186,8 +187,8 @@ retention (`FIDES_EVIDENCE_RETENTION_DAYS` / S3 Object Lock).
 | `fides search artifacts [--sha --commit --name]` | Search artifacts |
 | `fides search attestations [--type --trail --compliant]` | Search attestations |
 | `fides search components [--purl --artifact --name]` | Search SBOM components — "which artifacts contain component X" |
-| `fides impact --cve <CVE-ID>` | Which artifacts + running environments are affected by a CVE (from ingested trivy/snyk/sarif scans), with `not_affected` VEX statements suppressed |
-| `fides impact --backfill` | Re-extract CVEs from existing trivy/snyk/sarif scan attestations into the impact index (admin; idempotent) — for scans recorded before CVE extraction shipped |
+| `fides impact --cve <CVE-ID>` | Which artifacts + running environments are affected by a CVE (from ingested trivy/snyk/sarif/grype scans), with `not_affected` VEX statements suppressed |
+| `fides impact --backfill` | Re-extract CVEs from existing trivy/snyk/sarif/grype scan attestations into the impact index (admin; idempotent) — for scans recorded before CVE extraction shipped |
 | `fides vex --cve <CVE-ID> --status <not_affected\|affected\|fixed\|under_investigation> [--product <sha256>] [--justification <text>]` | Record a VEX statement; `not_affected` suppresses the CVE from `fides impact` (`--product`: empty = org-wide, an artifact sha256, or a component purl to suppress across every artifact containing it) |
 | `fides metrics [--days N]` | DORA delivery metrics (deployment frequency, change-failure rate, **lead time**, **MTTR**) |
 | `fides metrics deployment-frequency [--weeks N]` | Weekly deployment frequency per environment |
