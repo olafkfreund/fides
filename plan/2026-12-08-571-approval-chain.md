@@ -5,11 +5,11 @@ spec: spec/2026-12-08-571-approval-chain.md
 tiers:
   1: "standard — new pure hash and verify functions with known-answer unit tests"
   2: "standard — red integration test only; its red run is the check"
-  3: "heavy — migration: drops a unique constraint and adds an append-only trigger"
-  4: "heavy — security (who counts as human, Basic Auth kind) and concurrency (per-trail chain lock)"
-  5: "heavy — security: the change gate's human-approval verdict"
+  3: "heavy — migration and its down script: drops a unique constraint, adds an append-only trigger"
+  4: "heavy — security (who counts as human, Basic Auth kind, service identity) and concurrency (per-trail chain lock)"
+  5: "heavy — security: the change gate's human-approval and SoD verdicts"
   6: "heavy — tamper evidence: offline audit-pack verification of the chain"
-  7: "light — one CLI flag and one portal button, checked by go build/test and the portal build"
+  7: "light — one CLI flag and one portal button, checked by the CLI request-capture test and the portal build"
   8: "light — documentation, checked by the parity script and greps"
   9: "light — gates only, no edits"
 reviewers:
@@ -17,22 +17,28 @@ reviewers:
   - codex-diff  # diff review (agent-team on)
 files:
   - plan/2026-12-08-571-approval-chain.md
+  - spec/2026-12-08-571-approval-chain.md
   - pkg/ledger/approval.go
   - pkg/ledger/approval_test.go
   - pkg/db/migrations/0035_trail_approval_chain.sql
+  - pkg/db/rollback/0035_trail_approval_chain.down.sql
+  - pkg/auth/auth.go
   - pkg/api/approvals.go
   - pkg/api/auth_middleware.go
+  - pkg/api/service_accounts.go
   - pkg/api/change_gate.go
   - pkg/api/sod.go
   - pkg/api/approval_chain_integration_test.go
   - pkg/api/attestation_schema_integration_test.go
   - pkg/api/approvals_delegation_test.go
   - pkg/api/exceptions_integration_test.go
+  - pkg/api/signed_audit_integration_test.go
   - pkg/auditpack/evidence.go
   - pkg/auditpack/verify.go
   - cmd/cli/audit_pack.go
   - cmd/cli/audit_pack_test.go
   - cmd/cli/governance.go
+  - cmd/cli/integrations_cover2_test.go
   - portal/src/app/(portal)/flows/page.tsx
   - docs/UPGRADING.md
   - docs/segregation-of-duties.md
@@ -54,13 +60,14 @@ approved_by)` (`:183-190`). The change gate counts every
 (`pkg/api/change_gate.go:101-130`, verdict at `:183`). A delegated
 `on_behalf_of` row is written as `session` (`approvals.go:177`).
 
-Decisions (spec D1–D11):
+Decisions (spec D1–D13):
 
 - **D1:** only a session-cookie principal (`Kind "session"`, from SSO or
   local login) can count as the human approval. With the switch on, a
   delegated approval is stored as `approver_kind = 'delegated'` and never
-  counts; with it off it is stored as `session`, as today. SARC users
-  approve with the existing portal **Approve** button
+  counts; with it off it is stored as `session`, as today, and is excluded
+  after the flip by `delegated_by IS NOT NULL`. SARC users approve with the
+  existing portal **Approve** button
   (`portal/src/app/(portal)/flows/page.tsx:156-160`, `:259`). `fides
   approve` sends only bearer API keys (`pkg/api/auth_middleware.go:141-175`),
   so with the switch on it never counts as human.
@@ -69,8 +76,9 @@ Decisions (spec D1–D11):
   a legacy row). Appends take
   `pg_advisory_xact_lock(hashtextextended('approval-chain:' || $1::text, 0))`.
   The table is append-only. The unique constraint is dropped, and a
-  `BEFORE UPDATE OR DELETE` trigger raises unless the DELETE comes from the
-  FK cascade (`pg_trigger_depth() > 1`). `REVOKE` would do nothing: the app
+  `BEFORE UPDATE OR DELETE` trigger raises, except for a DELETE that runs
+  inside another trigger **and** whose parent trail or organization is
+  already gone, which is the FK cascade. `REVOKE` would do nothing: the app
   role owns the table (`pkg/db/schema-rls.sql:18-22`).
 - **D3:** each entry records the sorted digests of every artifact bound to
   the trail at the time. With the switch on, the gate counts an approval
@@ -94,13 +102,24 @@ Decisions (spec D1–D11):
 - **D10:** `GET …/approvals` lists every entry with `action` and
   `artifact_digests`.
 - **D11:** `fides approve --revoke`, and a portal **Withdraw** button.
+- **D12:** a service-account key approves as
+  `service-account:<service_accounts.id>` (account id, so a key rotation
+  keeps the identity), so two accounts can never withdraw each other's
+  approval. The static `FIDES_API_TOKEN` stays `service-account`. Only the
+  approval handler changes; `approverIdentity`'s other callers
+  (remediation, allowlist, change-control links) keep it as is.
+- **D13:** the gate re-evaluates SoD live. If a `segregation-of-duties`
+  attestation exists but the live evaluation from the effective approvals
+  is incomplete (a role was withdrawn), the type counts as **missing**, so
+  a control requiring it is held and a new approval re-opens it.
 
 Hash, from spec "The chain entry":
 `hashFields("fides:approval:v1", trail_id, approved_by, approver_kind, role,
 action, reason, delegated_by, join(sorted digests, ","),
 created_at.UTC().Format("2006-01-02T15:04:05.000000Z"), prev_hash)`. NULL
-text hashes as `""`. The server sets `created_at`: now truncated to µs, or
-the head's plus 1 µs if not later.
+text hashes as `""`. The server sets `created_at`: now truncated to µs, or,
+if not later, the latest `created_at` of **any** row on the trail plus 1 µs.
+`prev_hash` comes from the latest **chained** row.
 
 ## Steps
 
@@ -132,72 +151,118 @@ the head's plus 1 µs if not later.
    unchanged code and record red.
    → verify by
    `FIDES_TEST_DB_DSN='host=localhost port=55471 user=postgres password=pg dbname=fides sslmode=disable' go test -p 1 ./pkg/api/ -run '^TestIntegrationApprovalChain$' -count=1 -v -timeout 30m`.
-   Expected red: every subtest but 4 fails (missing columns, one row
-   instead of two, or a human count that should be 0).
+   Expected red: every subtest except `covered/gate` fails. That one is
+   written so it fails too, because it asserts that `stale` is present and
+   empty, and today's response has no `stale`.
    Deps: 1
    Traps:
+   - **Subtest names split writer from gate checks**, so steps 3–5 can each
+     cite exactly the ones they turn green: `<case>/sql` (seeded rows and
+     direct SQL only), `<case>/row` (the stored rows and the HTTP response
+     after a POST), and `<case>/gate` (`computeChangeGate` output). Each
+     case is a `t.Run("<case>", …)` whose setup runs once, with those
+     subtests inside it.
    - Post with `invokeRecordApproval(t, f.server, principal, trail, body)`
      (`pkg/api/approvals_delegation_test.go:134`). Build principals by hand:
      sessions are `&auth.Principal{OrgID: org, Kind: "session", Role:
-     auth.RoleWriter, Email: "<name>@example.invalid"}`. For Basic Auth
-     (case 8) go through `f.handler` with `req.SetBasicAuth` and
-     `t.Setenv` of `PORTAL_USERNAME`, `PORTAL_PASSWORD` and
-     `FIDES_API_ORG_ID=f.own["org"]`.
+     auth.RoleWriter, Email: "<name>@example.invalid"}`. For Basic Auth and
+     service keys, go through `f.handler`. Basic Auth uses
+     `req.SetBasicAuth` and `t.Setenv` of `PORTAL_USERNAME`,
+     `PORTAL_PASSWORD` and `FIDES_API_ORG_ID=f.own["org"]`. Service keys
+     use two Writer accounts created with `POST /api/v1/tenant/service-accounts`
+     and keys issued with `POST /api/v1/tenant/service-accounts/{id}/keys`
+     (`pkg/api/server.go:312`, `:314`), as an Admin session, sent as
+     `Bearer`.
    - The gate is `f.server.computeChangeGate(ctx, org, trail)`; read
      `out["approvals"].(map[string]any)` for `human_approvers`, `stale`,
-     `approvers` and `deployers`. Do not assert `approved`: the fixture's
-     controls may be unmet.
-   - Each subtest gets its own trail: `INSERT INTO trails (id, flow_id,
-     name) VALUES ($1, $2, $3)` with `f.own["flow"]`. Bind artifacts with
+     `approvers` and `deployers`, and `out["missing_evidence"]`. Only case
+     `sod-withdraw` asserts `approved`, and it seeds its own control.
+   - **Every case gets its own trail**: `INSERT INTO trails (id, flow_id,
+     name, tags) VALUES ($1, $2, $3, $4::jsonb)` with `f.own["flow"]`. No
+     case depends on another's rows. Bind artifacts with
      `INSERT INTO artifacts (sha256, org_id, trail_id, name, type) VALUES
      ($1, $2, $3, 'x', 'docker')`, using `fmt.Sprintf("%064x", n)`
      digests.
-   - Toggle the switch with
-     `t.Setenv("FIDES_REQUIRE_HUMAN_APPROVAL", "true")`, per subtest.
-   - Cases, as `t.Run` subtests:
-     1. **Append-only:** a session approves twice. There are 2 rows, both
+   - Toggle the switch with `t.Setenv("FIDES_REQUIRE_HUMAN_APPROVAL", …)`
+     inside the subtest that needs it.
+   - Cases:
+     1. `append-only/row`: a session approves twice. There are 2 rows, both
         with `entry_hash` set. Row 1 has `prev_hash = ''`, row 2 has
         `prev_hash` = row 1's `entry_hash`, and `ledger.VerifyApprovals`
         on the rows (`ORDER BY created_at, id`) returns `0, nil`.
-     2. **Trigger:** `UPDATE trail_approvals SET reason='x' WHERE
-        trail_id=$1` and `DELETE FROM trail_approvals WHERE trail_id=$1`
-        both fail with `append-only`. `DELETE FROM trails WHERE id=$1`
-        succeeds, and no approval rows remain.
-     3. **Digests:** with artifacts A and B bound, the entry's
+     2. `trigger/sql`, on rows inserted directly with SQL, no handler:
+        - `UPDATE trail_approvals SET reason='x' WHERE trail_id=$1` fails
+          with `append-only`.
+        - `DELETE FROM trail_approvals WHERE trail_id=$1` fails with
+          `append-only`.
+        - `DELETE FROM trails WHERE id=$1` succeeds, and no approval rows
+          remain.
+        - Tenant cascade: seed a throwaway organization, flow, trail and
+          approval. `DELETE FROM organizations WHERE id=$1` succeeds, and no
+          rows remain.
+     3. `digests/row`: with artifacts A and B bound, the entry's
         `artifact_digests` is `{A,B}` sorted.
-     4. **Covered (switch on):** a session approval with A bound gives
-        `human_approvers` 1 and an empty `stale`.
-     5. **Stale:** after case 4's approval, bind C. Switch on:
-        `human_approvers` 0, `stale` is `[alice]`. Switch off:
-        `human_approvers` 1.
-     6. **Delegated:** `FIDES_DELEGATED_APPROVAL_ENABLED=true`, a service
-        principal with `MayDelegateApprovals: true` and `on_behalf_of` set
-        to a user inserted into `users` for the own org. Switch on: the row
-        is `approver_kind = 'delegated'` with `delegated_by` set, and
-        `human_approvers` is 0. Switch off: the row is `session` and
-        `human_approvers` is 1.
-     7. **Deployer:** a session with `role: deployer`. Switch on:
+     4. `covered/gate`: a session approval with A bound, switch on.
+        `human_approvers` is 1, and `stale` is present and empty.
+     5. `stale/gate`: its own trail. Bind A, a session approves, bind C.
+        Switch on: `human_approvers` 0, `stale` is `[that identity]`.
+        Switch off: `human_approvers` 1.
+     6. `delegated-flip`, with `FIDES_DELEGATED_APPROVAL_ENABLED=true` and a
+        service principal with `MayDelegateApprovals: true` delegating to a
+        user inserted into `users` for the own org. With the **switch off**,
+        record the delegated approval and a genuine session approval by
+        another identity.
+        - `row`: the delegated row is `approver_kind = 'session'` with
+          `delegated_by` set (today's storage).
+        - `gate`: switch off gives `human_approvers` 2. Then switch **on**,
+          same rows, no new POST: `human_approvers` 1, the session one.
+        - `row-on`: a delegated POST with the switch on is stored as
+          `delegated`.
+     7. `deployer/gate`: a session with `role: deployer`. Switch on:
         `human_approvers` 0, and the identity is in `deployers`.
-     8. **Basic Auth:** the stored `approver_kind` is `basic`.
-        `human_approvers` is 0 with the switch on and 1 with it off.
-     9. **Revoke:** alice approves, then revokes (`"action": "revoke"`,
-        201). There are 2 rows, the second with `action = 'revoke'`;
-        `human_approvers` is 0 and alice is not in `approvers`.
-        `recordSegregationOfDutiesAttestation`'s result has no alice in
-        `Approvers`. Carol revokes without having approved: 409
-        `no approval to revoke`, and the row count is unchanged.
-     10. **Legacy:** a row inserted directly
+     8. `basic`:
+        - `row`: the stored `approver_kind` is `basic`.
+        - `gate`: `human_approvers` is 0 with the switch on and 1 with it
+          off.
+     9. `revoke`: alice approves, then revokes (`"action": "revoke"`).
+        - `row`: 201 with `status: revoked`; 2 rows, the second with
+          `action = 'revoke'`. `GET …/approvals` through `f.handler` returns
+          both entries, each with `action` and `artifact_digests`. Carol
+          revokes without having approved: 409 `no approval to revoke`, and
+          the row count is unchanged.
+        - `gate`: `human_approvers` 0, and alice is not in `approvers`.
+     10. `service-identity/row`: keys of two different service accounts, X
+         and Y, each approve. Their rows have different `approved_by`
+         values (`service-account:<id>`). Y revokes: only Y's identity gets
+         a revoke row, and X's latest entry is still `approve`. X revokes
+         twice: the second time gets a 409.
+     11. `legacy/gate`: a row inserted directly
          (`INSERT INTO trail_approvals (org_id,trail_id,approved_by,approver_kind) VALUES (…,'session')`).
          Switch off: `human_approvers` 1. Switch on: 0.
-     11. **Concurrent:** 10 goroutines, 10 different sessions, released
+     12. `future-legacy/row`: a legacy row inserted with
+         `created_at = now() + interval '1 hour'`, then a session approval.
+         The new row's `created_at` is after the legacy one, and
+         `VerifyApprovals` on the rows returns `1, nil`.
+     13. `concurrent/row`: 10 goroutines, 10 different sessions, released
          together by a closed channel. All return 201. `VerifyApprovals`
          over the rows returns `0, nil`, and `created_at` is strictly
          increasing.
+     14. `sod-withdraw/gate`, switch off:
+         - Setup: seed a control for the own org with
+           `required_types = '{segregation-of-duties}'`, and a trail with
+           tags `{"committer":"c@example.invalid"}`. A session approver and
+           a session deployer, distinct identities, record approvals. Then
+           `computeChangeGate` and `emitSegregationOfDutiesAttestation`
+           record a compliant SoD attestation.
+         - The control is in `passed`.
+         - The deployer revokes. The control is now in `missing_evidence`,
+           not `passed`, and `approved` is false.
+         - The deployer approves again: the control is back in `passed`.
    - Local Postgres: `docker run -d --rm --name fides571 -e POSTGRES_PASSWORD=pg -e POSTGRES_DB=fides -p 55471:5432 postgres:15-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off`.
      Remove it when done.
 
-3. **Migration.** `pkg/db/migrations/0035_trail_approval_chain.sql` (new),
-   idempotent:
+3. **Migration and down script.**
+   `pkg/db/migrations/0035_trail_approval_chain.sql` (new), idempotent:
 
    ```sql
    ALTER TABLE trail_approvals DROP CONSTRAINT IF EXISTS trail_approvals_trail_id_approved_by_key;
@@ -210,8 +275,12 @@ the head's plus 1 µs if not later.
    CREATE OR REPLACE FUNCTION fides_trail_approvals_append_only() RETURNS trigger
    LANGUAGE plpgsql AS $$
    BEGIN
-     -- FK cascades from trails/organizations run inside an RI trigger.
-     IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN RETURN OLD; END IF;
+     -- Only the FK cascade passes: it runs inside the RI trigger, after the parent row is gone.
+     IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1
+        AND (NOT EXISTS (SELECT 1 FROM trails WHERE id = OLD.trail_id)
+             OR NOT EXISTS (SELECT 1 FROM organizations WHERE id = OLD.org_id)) THEN
+       RETURN OLD;
+     END IF;
      RAISE EXCEPTION 'trail_approvals is append-only';
    END $$;
    DROP TRIGGER IF EXISTS trail_approvals_append_only ON trail_approvals;
@@ -219,35 +288,74 @@ the head's plus 1 µs if not later.
        FOR EACH ROW EXECUTE FUNCTION fides_trail_approvals_append_only();
    ```
 
-   Also add `"0035_trail_approval_chain.sql"` to the list in
-   `applyAttestationValidationMigration`
-   (`pkg/api/attestation_schema_integration_test.go:19`). Add a call to it
-   after the `schema.sql` exec in `pkg/api/exceptions_integration_test.go:32-35`.
-   In `pkg/api/approvals_delegation_test.go`, replace the
-   `reset()` `DELETE` (`:186`) with a fresh trail per subtest (a helper that
-   inserts one and returns its id). Its subtests then use that id.
-   → verify by step 2's command: case 2 passes. Also
-   `go test -p 1 ./pkg/db/ -count=1` → ok (the `schema.sql` ↔
-   `0001_init.sql` test is unaffected), and
-   `go test -p 1 ./pkg/api/ -run 'Delegation|ChangeGateHonoursException' -count=1 -timeout 30m`
-   with the DSN → ok.
+   `pkg/db/rollback/0035_trail_approval_chain.down.sql` (new; not under
+   `migrations/`, so the migrator never embeds it). It is one transaction,
+   `BEGIN; … COMMIT;`, run in this order:
+   1. `DROP TRIGGER IF EXISTS trail_approvals_append_only ON trail_approvals;`
+      and `DROP FUNCTION IF EXISTS fides_trail_approvals_append_only();`
+   2. Delete every row of an identity whose latest entry is a revoke:
+      `DELETE FROM trail_approvals t USING (SELECT DISTINCT ON (trail_id, approved_by) trail_id, approved_by, action FROM trail_approvals ORDER BY trail_id, approved_by, created_at DESC, id DESC) l WHERE l.action = 'revoke' AND t.trail_id = l.trail_id AND t.approved_by = l.approved_by;`
+   3. Keep the latest row per identity:
+      `DELETE FROM trail_approvals a USING trail_approvals b WHERE a.trail_id = b.trail_id AND a.approved_by = b.approved_by AND (a.created_at, a.id) < (b.created_at, b.id);`
+   4. `DROP INDEX IF EXISTS idx_trail_approvals_chain;`, then drop the four
+      columns, so every surviving row is legacy on a later upgrade.
+   5. `ALTER TABLE trail_approvals ADD CONSTRAINT trail_approvals_trail_id_approved_by_key UNIQUE (trail_id, approved_by);`
+   6. `DELETE FROM schema_migrations WHERE version = '0035_trail_approval_chain.sql';`
+
+   Test changes:
+   - Add `"0035_trail_approval_chain.sql"` to the list in
+     `applyAttestationValidationMigration`
+     (`pkg/api/attestation_schema_integration_test.go:19`).
+   - Call it after the `schema.sql` exec in
+     `pkg/api/exceptions_integration_test.go:32-35`.
+   - In `pkg/api/approvals_delegation_test.go`, replace the `reset()`
+     `DELETE` (`:186`) with a fresh trail per subtest: a helper that
+     inserts one and returns its id.
+   - Add case 15 to `TestIntegrationApprovalChain`, `rollback-cycle/sql`,
+     using only SQL and `db.Migrate`:
+     1. Seed alice (approve) and bob (approve, then revoke) as chained-shape
+        rows inserted with SQL.
+     2. Run the down file through `f.pool.Exec`.
+     3. Expect: only alice's row remains, the unique constraint exists, the
+        chain columns and the trigger are gone, and `schema_migrations`
+        lacks `0035`.
+     4. Run `db.Migrate(ctx, f.pool)`: the trigger and columns are back,
+        and alice's row has `entry_hash IS NULL`.
+   → verify by step 2's command with `-run '^TestIntegrationApprovalChain$/^(trigger|rollback-cycle)$/^sql$'`
+   → PASS, and `go test -p 1 ./pkg/db/ -count=1` → ok (the `schema.sql` ↔
+   `0001_init.sql` test is unaffected). The handler suites run at step 4,
+   not here: the old upsert cannot work without the constraint.
    Deps: 2
    Traps:
    - Do **not** touch `schema.sql` or `0001_init.sql`. Recent migrations
      (`0034`) leave them alone, and `pkg/db/migrate_test.go:15-25` keeps the
      two byte-identical.
-   - Number 0035. Another team may take it; the lead renumbers at merge.
-     Then update the helper list too.
+   - Number 0035. If the lead renumbers it at merge, update the helper
+     list, the down file's name and its `schema_migrations` version too.
    - Confirm the constraint name in a scratch psql (`\d trail_approvals`)
      before relying on it.
    - Shared-database tests apply this file repeatedly, so every statement
      must be a no-op the second time.
-   - Heavy-step evidence: record the step 2 red run of case 2 as `- 3 red:`.
+   - The fixture's private schema is first on `search_path`, so
+     `db.Migrate` and the down file act on it. Check that
+     `schema_migrations` resolves there too, not in `public`.
+   - Heavy-step evidence: record the step 2 red run of these subtests as
+     `- 3 red:`.
 
-4. **Writer.** `pkg/api/approvals.go`:
+4. **Writer.** `pkg/api/approvals.go`, `pkg/auth/auth.go`,
+   `pkg/api/service_accounts.go`, `pkg/api/auth_middleware.go`:
    - Add `func humanApprovalRequired() bool { return
      os.Getenv("FIDES_REQUIRE_HUMAN_APPROVAL") == "true" }`, next to
      `delegatedApprovalEnabled` (`:46-48`).
+   - D12:
+     - `auth.Principal` (`pkg/auth/auth.go:41-57`) gains
+       `ServiceAccountID uuid.UUID`.
+     - `authServiceAccountKey` (`pkg/api/service_accounts.go:53-91`) also
+       selects `sa.id` and sets it.
+     - Add `approvalIdentity(p)` next to `approverIdentity`: when
+       `p.Kind == "service" && p.ServiceAccountID != uuid.Nil`, it returns
+       `"service-account:" + id`, otherwise `approverIdentity(p)`.
+     - Use it at `:151` and `:175` only.
    - The request gains an `Action` field (JSON `action`): empty or
      `approve`, or `revoke`; anything else is a 400
      `action must be 'approve' or 'revoke'`. Put it next to the role check
@@ -265,13 +373,15 @@ the head's plus 1 µs if not later.
         `SELECT action FROM trail_approvals WHERE trail_id=$1 AND org_id=$2 AND approved_by=$3 ORDER BY created_at DESC, id DESC LIMIT 1`.
         Otherwise return a sentinel `errNothingToRevoke`, which the handler
         maps to 409 `no approval to revoke`;
-     3. read the head:
-        `SELECT entry_hash, created_at FROM trail_approvals WHERE trail_id=$1 AND entry_hash IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1`
-        (`sql.ErrNoRows` means `""`);
+     3. read the chain head:
+        `SELECT entry_hash FROM trail_approvals WHERE trail_id=$1 AND entry_hash IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1`
+        (`sql.ErrNoRows` means `""`), and the ordering floor from all rows:
+        `SELECT max(created_at) FROM trail_approvals WHERE trail_id=$1`
+        (`sql.NullTime`);
      4. read the digests:
         `SELECT sha256 FROM artifacts WHERE trail_id=$1 AND org_id=$2 ORDER BY sha256`;
-     5. set `created_at` (now in UTC truncated to µs, or head + 1 µs), then
-        `entry_hash = ledger.ApprovalHash(…)`;
+     5. set `created_at` (now in UTC truncated to µs, or floor + 1 µs if
+        not later), then `entry_hash = ledger.ApprovalHash(…)`;
      6. `INSERT INTO trail_approvals (org_id, trail_id, approved_by, approver_kind, reason, role, delegated_by, action, artifact_digests, prev_hash, entry_hash, created_at) VALUES (…)`,
         passing the digests with `pq.Array`.
    - The response adds `action`, `artifact_digests` and `entry_hash`;
@@ -281,41 +391,56 @@ the head's plus 1 µs if not later.
    - `pkg/api/auth_middleware.go:121-122`: after `resolvePortalPrincipal`,
      set `principal.Kind = "basic"`, with a one-line comment: per-request
      shared credential, not a login (#571).
-   → verify by step 2's command: cases 1, 2, 3, 6 (row kinds), 8 (row kind),
-   9 (rows and 409) and 11 pass.
+   → verify by step 2's command with `-run '^TestIntegrationApprovalChain$/[^/]+/^(row|row-on|sql)$'`
+   → PASS (every `row`, `row-on` and `sql` subtest). Then, with the DSN,
+   `go test -p 1 ./pkg/api/ -run 'Delegation|ChangeGateHonoursException|ServiceAccount' -count=1 -timeout 30m`
+   → ok.
    Deps: 1, 3
    Traps:
    - `resolvePortalPrincipal` is also used by `/login`
      (`pkg/api/login_handlers.go:306`). Set `Kind` only in the middleware,
      so a real login stays `session`.
+   - Do not change `approverIdentity` itself. Remediation's proposer/approver
+     checks (`pkg/api/remediation.go:78`, `:316`, `:354`) depend on it.
    - Hash the stored values exactly: the role after defaulting, the reason
      as sent (`""` when empty), `delegated_by` `""` when not delegated.
    - `grep -rn 'BasicAuth' pkg/api/*_test.go` before the change. Fix any
      test that expects a Basic Auth approval to be stored as `session`.
    - Delegated with the switch off must still return `"kind": "session"`
      (`pkg/api/delegation_e2e_integration_test.go:165`).
-   - Heavy-step evidence: record the step 2 red run of these cases as
+   - Heavy-step evidence: record the step 2 red run of these subtests as
      `- 4 red:`.
 
 5. **Readers and gate.** Add `effectiveApprovals(ctx, orgID, trailID)
    ([]approvalEntry, error)` to `pkg/api/approvals.go`. It runs the
    `DISTINCT ON` query from the spec ("The readers"), drops revokes and
    sorts by `created_at`.
-   - `pkg/api/change_gate.go:101-130`: use it. Count `humanApprovers` with
-     `countsAsHuman(e, current)`. Switch off: kind is `session` or `basic`.
-     Switch on: chained, kind `session`, no `delegated_by`, role
-     `approver`, and the digests cover `current`. Read `current` once with
-     `SELECT sha256 FROM artifacts WHERE trail_id=$1 AND org_id=$2`.
-     Collect `stale`: switch on, every rule but coverage holds. Add
-     `"stale": stale` (never nil) to the `approvals` map (`:209-215`).
-   - `pkg/api/sod.go:133-155`: build `approvers` and `deployers` from the
-     helper.
+   - `pkg/api/sod.go:124-155`: split the read into
+     `evaluateTrailSoD(ctx, orgID, trailID) (sodAttestation, error)`. It
+     reads the committer tag and the effective approvals and returns
+     `evaluateSegregationOfDuties(…)`. `recordSegregationOfDutiesAttestation`
+     calls it and keeps the rest of its body unchanged.
+   - `pkg/api/change_gate.go`:
+     - After `typeCompliant` is filled (`:15-40`), D13: if
+       `typeCompliant[SegregationOfDutiesAttestationType]` is present,
+       call `evaluateTrailSoD`. When the result is `incomplete`,
+       `delete(typeCompliant, SegregationOfDutiesAttestationType)`, so
+       the control falls into `missing`.
+     - `:101-130`: use the helper. Count `humanApprovers` with
+       `countsAsHuman(e, current)`:
+       - switch off: kind is `session` or `basic`;
+       - switch on: chained, kind `session`, no `delegated_by`, role
+         `approver`, and the digests cover `current`.
+       Read `current` once with
+       `SELECT sha256 FROM artifacts WHERE trail_id=$1 AND org_id=$2`.
+     - Collect `stale` (switch on): every rule but coverage holds. Add
+       `"stale": stale` (never nil) to the `approvals` map (`:209-215`).
    - Keep the existing rule that a failed iteration is an error, not a
      short result (`rows.Err()`).
-   → verify by step 2's command: all 11 cases pass, 3 runs (`-count=3`).
-   Then
+   → verify by step 2's command: all subtests pass, 3 runs (`-count=3`).
+   Then, with the DSN,
    `go test -p 1 ./pkg/api/ -run 'SoD|SegregationOfDuties|Delegation|ChangeGate|Pagination|SignedAudit' -count=1 -timeout 30m`
-   with the DSN → ok.
+   → ok.
    Deps: 4
    Traps:
    - The gate query had no `org_id` filter; the helper adds one
@@ -323,36 +448,56 @@ the head's plus 1 µs if not later.
    - The switch-off count must equal today's for every existing fixture.
      Legacy `session` rows, and delegated rows stored as `session`, still
      count.
-   - Heavy-step evidence: record the step 2 red run of cases 5, 6, 7, 8, 9
-     and 10 (the gate parts) as `- 5 red:`.
+   - D13 must not change any existing SoD test: today a trail with a
+     compliant SoD attestation always has all three roles, unless a role
+     was changed by the old upsert.
+   - Heavy-step evidence: record the step 2 red run of the `gate` subtests
+     as `- 5 red:`.
 
-6. **Audit pack.** First the red test. In `cmd/cli/audit_pack_test.go`,
-   replace `[]byte("[]")` for `approvals.json` (`:190`) with a
-   package-level `var fixtureApprovals = "[]"`, so one test can swap it.
-   Add `TestVerifyPackApprovalChain`. It builds rows with `ledger.ApprovalHash`
-   in `to_jsonb` shape (`created_at` as `"2026-12-23T10:00:00.123456+00:00"`):
-   - one legacy and two chained rows → exit OK, and the output contains
-     `1 approvals predate the approval chain`;
-   - the same with the second chained row's `reason` changed → exit
-     violation.
+6. **Audit pack.** Red tests first:
+   - `cmd/cli/audit_pack_test.go`: replace `[]byte("[]")` for
+     `approvals.json` (`:190`) with a package-level
+     `var fixtureApprovals = "[]"`. Add `TestVerifyPackApprovalChain`. It
+     builds rows with `ledger.ApprovalHash` in `to_jsonb` shape
+     (`created_at` as `"2026-12-23T10:00:00.123456+00:00"`):
+     - one legacy and two chained rows → exit OK, and the output contains
+       `1 approvals predate the approval chain`;
+     - the same with the second chained row's `reason` changed → exit
+       violation.
+   - The real path. In `pkg/api/signed_audit_integration_test.go`, add a
+     subtest at the end of `TestSignedAuditPackIntegration` (`:35`):
+     1. Create a fresh trail in `f.own["org"]` with one bound artifact.
+     2. Through `invokeRecordApproval`, alice approves and bob approves
+        then revokes.
+     3. `GET /api/v1/trails/{id}/audit-package` for that trail, signed
+        with the test's current key; copy the request in the `get` closure
+        at `:118`.
+     4. `auditpack.Verify` succeeds with `LegacyApprovals == 0`.
+     5. `approvals.json` in the ZIP has 3 rows; the last is bob's
+        `revoke`, and each has `artifact_digests`.
+     Tampering is covered by the CLI test above: a changed row breaks the
+     signature here before the chain check runs.
 
-   Run it red (both fail before the fix). Then:
+   Run both red (the CLI cases fail; the server subtest fails on
+   `LegacyApprovals`). Then:
    - `pkg/auditpack/verify.go:31-34`: add `LegacyApprovals int` to `Result`.
-   - `pkg/auditpack/evidence.go`, after the ledger check (`:97-106`): decode
-     `approvals` into `ledger.Approval`. Each row's `trail_id` must equal
-     `trail.ID`; parse `created_at` with `time.RFC3339Nano`; a NULL
-     `entry_hash` means `Legacy`. Then call `ledger.VerifyApprovals`. An
-     error returns `fmt.Errorf("invalid approval chain: %w", err)`, a
-     violation. Set `r.LegacyApprovals`.
+   - `pkg/auditpack/evidence.go`, after the ledger check (`:97-106`):
+     - Decode `approvals` into `ledger.Approval`. Each row's `trail_id`
+       must equal `trail.ID`; parse `created_at` with `time.RFC3339Nano`;
+       a NULL `entry_hash` means `Legacy`.
+     - Call `ledger.VerifyApprovals`. An error returns
+       `fmt.Errorf("invalid approval chain: %w", err)`, a violation.
+     - Set `r.LegacyApprovals`.
    - `cmd/cli/audit_pack.go:143-144` (the default branch): when
      `result.LegacyApprovals > 0`, print
      `%d approvals predate the approval chain and are not hash-verified`,
      indented two spaces like the incomplete reasons.
    → verify by
    `go test ./pkg/auditpack/ ./cmd/cli/ -run 'VerifyPack|Archive|Retained' -count=1 -v`
-   → PASS, and `go test ./pkg/api/ -run SignedAudit -count=1 -timeout 30m`
-   with the DSN → ok.
-   Deps: 1, 4
+   → PASS, and
+   `go test -p 1 ./pkg/api/ -run '^TestSignedAuditPackIntegration$' -count=1 -v -timeout 30m`
+   with the DSN → PASS.
+   Deps: 1, 5
    Traps:
    - Decode with a local struct of pointers (`*string` for `reason`,
      `delegated_by`, `prev_hash`, `entry_hash`), because legacy rows have
@@ -360,22 +505,37 @@ the head's plus 1 µs if not later.
      that, so new columns stay compatible.
    - Old packs have rows without the new keys: they are legacy rows and
      verify.
-   - `pkg/api/signed_audit_integration_test.go:55` and `:285` insert legacy
-     rows directly, before any chained row, so those packs still verify.
-   - Heavy-step evidence: record the red run as `- 6 red:`.
+   - The test's existing legacy inserts (`:55`, and `:285` inside a
+     concurrent-export subtest) are on `f.own["trail"]`. The new subtest
+     uses its own trail, so a legacy insert never lands after a chained
+     row in a verified pack.
+   - The existing assertion `len(got.Incomplete) != 2` (`:153`) stays
+     true: D8 adds nothing to `Incomplete`.
+   - Heavy-step evidence: record the red runs as `- 6 red:`.
 
-7. **CLI and portal.** `cmd/cli/governance.go:354-373`: add
-   `revoke := cmd.Bool("revoke", false, "withdraw your approval on the trail")`
-   and send `"action": "revoke"` when set, with the message
-   `Approval revoked`. Update the usage line.
-   `portal/src/app/(portal)/flows/page.tsx`: add `withdrawTrail`, a copy of
-   `approveTrail` (`:156-161`) posting `{ action: "revoke" }`, and a
-   **Withdraw** button after **Approve** (`:259`) with the same classes.
-   → verify by `go build ./... && go test ./cmd/cli/ -count=1` → ok, and
+7. **CLI and portal.**
+   - `cmd/cli/governance.go:354-373`: add
+     `revoke := cmd.Bool("revoke", false, "withdraw your approval on the trail")`
+     and send `"action": "revoke"` when set, with the message
+     `Approval revoked`. Update the usage line.
+   - Extend `TestHandleApprove` (`cmd/cli/integrations_cover2_test.go:213`)
+     with a second call using `--revoke`: the path is the same, and
+     `got.body["action"] == "revoke"`. The first call has no `action` key.
+   - `portal/src/app/(portal)/flows/page.tsx`: add `withdrawTrail`, a copy
+     of `approveTrail` (`:156-161`) posting `{ action: "revoke" }` and then
+     `evalGate(trailId)`, and a **Withdraw** button after **Approve**
+     (`:259`) with the same classes.
+   → verify by `go build ./... && go test ./cmd/cli/ -run 'HandleApprove' -count=1 -v`
+   → PASS;
    `cd portal && NODE_ENV=development npm ci --include=dev && unset NODE_ENV && npm run build`
-   → exit 0.
+   → exit 0; and `grep -n 'action: "revoke"' "portal/src/app/(portal)/flows/page.tsx"`
+   → one line.
    Deps: 4
    Traps:
+   - The portal has no test runner (`portal/package.json` has no test
+     script), so the button's behaviour is checked by the API's
+     `revoke/row` and `revoke/gate` subtests, which receive the same body.
+     Post-merge item 1 checks it in a browser.
    - The portal build writes `portal/out`. Do not commit it or `web/`
      assets; `web/` is build output (CLAUDE.md).
    - Read `portal/AGENTS.md` first (Next 16).
@@ -388,13 +548,21 @@ the head's plus 1 µs if not later.
        trail's digests. A repeated approval is a new entry, and
        `GET …/approvals` lists them all with `action`. UPDATE and DELETE
        are refused by a trigger; deleting a trail or tenant still cascades.
-       Per-request portal Basic Auth approvals are stored as `basic`.
-     - new: `"action": "revoke"` and `fides approve --revoke`.
+       Per-request portal Basic Auth approvals are stored as `basic`, and
+       service-account keys approve as `service-account:<account id>`.
+     - during the rolling deploy, an approval served by a pod still on the
+       old version fails with a 500 until that pod is replaced; retry it.
+     - rollback is `pkg/db/rollback/0035_trail_approval_chain.down.sql`,
+       not a plain revert, and it discards approval history. Export audit
+       packs first.
+     - new: `"action": "revoke"` and `fides approve --revoke`. A withdrawn
+       approver or deployer re-opens the SoD control.
      - `FIDES_REQUIRE_HUMAN_APPROVAL=true` counts only a logged-in portal
        session's approver sign-off that covers every artifact on the trail.
        CLI and API-key approvals, delegated (`on_behalf_of`) approvals,
-       Basic Auth, deployers and approvals from before this release never
-       count. Re-approve in-flight trails after turning it on.
+       including ones recorded before the flip, Basic Auth, deployers and
+       approvals from before this release never count. Re-approve in-flight
+       trails after turning it on.
      - SARC: users sign in to Fides and press **Approve** on the trail in
        Flows. Turn the switch on only after that works. A later release
        makes it the default.
@@ -419,8 +587,8 @@ the head's plus 1 µs if not later.
    → each ≥ 1; and `markdownlint-cli2` on the changed docs → 0 errors.
    Deps: none
    Traps: `docs/UPGRADING.md` has no `web/` twin, and `web/features.md`
-   does not describe delegation, so only `docs/features.md` changes. The parity script
-   compares headings only, so add the new heading to both
+   does not describe delegation, so only `docs/features.md` changes. The
+   parity script compares headings only, so add the new heading to both
    segregation-of-duties copies.
 
 9. **Gates** (manager).
@@ -438,9 +606,13 @@ the head's plus 1 µs if not later.
 
 ## Post-merge
 
-1. After the CI deploy to sarc-aws, only with the owner's OK: in a sandbox
-   tenant, approve a trail twice and confirm two chained rows, and that
-   `UPDATE trail_approvals` is refused. Read-only otherwise.
+1. After the CI deploy to sarc-aws, only with the owner's OK, in a sandbox
+   tenant:
+   - approve a trail twice and confirm two chained rows;
+   - confirm that `UPDATE trail_approvals` is refused;
+   - press **Withdraw** in the portal and confirm the gate holds.
+
+   Read-only otherwise.
 2. With SARC: confirm that a SARC user can sign in to Fides and approve on
    Flows. Only then, with the owner's OK, set
    `FIDES_REQUIRE_HUMAN_APPROVAL=true` on sarc-aws.
@@ -449,30 +621,32 @@ the head's plus 1 µs if not later.
 ## Tests
 
 - Step 1: ledger unit tests.
-- Step 2: red before steps 3–5, green after (3 runs).
-- Step 6: red before, green after.
+- Step 2: red before steps 3–5, green after (3 runs). Steps 3, 4 and 5 each
+  cite the subtests they turn green.
+- Step 6: CLI and server red before, green after.
 - Steps 3, 5, 6, 7, 8 and 9: the commands as listed.
 
 ## Rollback
 
-A plain revert is not enough. The old upsert's `ON CONFLICT (trail_id,
-approved_by)` needs the unique constraint that 0035 drops, so reverted code
-would fail every approval with a 500. Roll back by reverting the merge
-commit and then, as the table owner:
+Not a plain revert: the old upsert's `ON CONFLICT (trail_id, approved_by)`
+needs the constraint that 0035 drops, so reverted code fails every approval
+with a 500. Instead:
 
-```sql
-DROP TRIGGER IF EXISTS trail_approvals_append_only ON trail_approvals;
-DELETE FROM trail_approvals a USING trail_approvals b
- WHERE a.trail_id = b.trail_id AND a.approved_by = b.approved_by
-   AND (a.created_at, a.id) < (b.created_at, b.id);
-ALTER TABLE trail_approvals ADD CONSTRAINT trail_approvals_trail_id_approved_by_key UNIQUE (trail_id, approved_by);
-```
+1. Export the affected trails' audit packs, so the chain survives
+   off-database.
+2. Run `pkg/db/rollback/0035_trail_approval_chain.down.sql` as the table
+   owner. It is one transaction:
+   - it removes every row of a withdrawn identity and keeps the latest row
+     of each other identity;
+   - it drops the chain columns, trigger, function and index;
+   - it restores the unique constraint;
+   - it deletes `0035` from `schema_migrations`.
+3. Revert the merge commit and deploy.
 
-This keeps each identity's latest entry and loses the history, and a
-latest `revoke` row then reads as an approval. Delete those rows too
-(`DELETE FROM trail_approvals WHERE action = 'revoke'`) before re-adding
-the constraint. The extra columns can stay; old code ignores them. Export
-the affected trails' audit packs first, so the chain survives off-database.
+A later upgrade re-applies 0035, and every surviving row is legacy. Step
+3's `rollback-cycle/sql` subtest proves the upgrade → rollback → upgrade
+cycle with an active and a withdrawn identity. Approval history is lost by
+design.
 
 ## Deviations
 
@@ -481,3 +655,13 @@ None yet.
 ## Evidence
 
 ## Review triage
+
+- codex r1: 7 findings
+- codex r1 F1 [blocker] the rollback leaves 0035 recorded as applied, omits revoke rows from the SQL block, and the forward rollout breaks old writers => fixed (plan: a tested one-transaction down script, `pkg/db/rollback/0035_trail_approval_chain.down.sql`, removes withdrawn identities, dedupes, drops the chain columns, trigger and function, restores the constraint and deletes the `schema_migrations` row; subtest `rollback-cycle/sql` proves upgrade → rollback → upgrade with an active and a withdrawn identity; the rolling-deploy 500 window is documented in spec Risks and `UPGRADING.md`, because no constraint can serve both the old upsert and append-only inserts)
+- codex r1 F2 [blocker] a withdrawal can leave a satisfied SoD control green, because the incomplete result is never recorded => fixed (spec D13, plan step 5: the gate re-evaluates SoD live and treats the type as missing when incomplete; subtest `sod-withdraw/gate` checks passed → missing after the only deployer withdraws → passed after re-approval)
+- codex r1 F3 [blocker] different service accounts share the identity `service-account` and could withdraw each other's approval => fixed (spec D12, plan step 4: approvals use `service-account:<service_accounts.id>` via a new `Principal.ServiceAccountID`; the account id rather than the key id, so rotating a key keeps the identity; `approverIdentity` is unchanged for remediation and the rest; subtest `service-identity/row` uses two real keys)
+- codex r1 F4 [blocker] step 3's checkpoint ran the handler suites against the old upsert after dropping its constraint, and whole subtests mixed writer and gate checks => fixed (plan: step 3 checks only `sql` subtests on seeded rows; the handler suites move to step 4; subtests are split into `sql`, `row` and `gate`, and each step's `-run` names its own)
+- codex r1 F5 the first chained row can sort before a future-dated legacy row => fixed (spec "The chain entry", plan step 4: the ordering floor is `max(created_at)` over all trail rows, while `prev_hash` comes from chained rows; subtest `future-legacy/row`)
+- codex r1 F6 the switch-flip test wrote separate rows per mode, and case 5 depended on case 4 => fixed (plan: `delegated-flip` records one delegated row and one session row with the switch off, then flips the same rows: 2 → 1; every case has its own trail and setup)
+- codex r1 F7 the public interfaces lacked behavioural acceptance checks => fixed for the API, CLI and pack (plan: `revoke/row` asserts GET returns the approve and revoke with digests; step 6 adds a real POST → signed export → `auditpack.Verify` subtest in `TestSignedAuditPackIntegration`; step 7 extends `TestHandleApprove` with `--revoke`); the portal part is rejected: the portal has no test runner, the button sends the same body the API subtests cover, and post-merge item 1 checks it in a browser
+- codex r1 claim "the trigger admits only FK-cascade deletes" refuted => fixed (spec D2, plan step 3: the trigger also requires the parent trail or organization to be gone, which is the shape of an RI cascade; wording corrected; subtest `trigger/sql` adds the tenant cascade)
