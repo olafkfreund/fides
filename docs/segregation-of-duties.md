@@ -196,6 +196,45 @@ in the organization"`. See `FIDES_DELEGATED_APPROVAL_ENABLED` in the
 configuration reference and the `fides approve` row in the
 [CLI reference](cli-reference.md).
 
+With `FIDES_REQUIRE_HUMAN_APPROVAL=true`, a delegated approval is still recorded
+(`approver_kind=delegated`) but never counts as the human approval.
+
+## Append-only approvals and the human sign-off
+
+Approvals are an append-only log, hash-chained per trail:
+
+- Every approval, re-approval and withdrawal is a new entry. Nothing is updated
+  or deleted; the database refuses `UPDATE` and `DELETE` on `trail_approvals`
+  (deleting a trail or tenant still removes its approvals).
+- Each entry records the digests of every artifact bound to the trail at that
+  moment (`artifact_digests`), and links to the previous entry's hash.
+- `"action": "revoke"` (or `fides approve --revoke`, or **Withdraw** on the
+  portal's Flows page) withdraws your approval. Each identity's latest entry
+  wins, so a withdrawn approver or deployer re-opens the segregation-of-duties
+  control until a new approval is recorded.
+- `GET /api/v1/trails/{id}/approvals` lists every entry with its `action`.
+- Service-account keys approve as `service-account:<account id>`.
+- The signed audit pack's `approvals.json` carries the chain, and
+  `fides verify-pack` checks it offline. Approvals recorded before the chain
+  existed are listed as not hash-verified.
+
+`FIDES_REQUIRE_HUMAN_APPROVAL=true` tightens what counts as the human approval
+the gate requires. Only an **approver** sign-off made from a logged-in Fides
+session (SSO or local login), recorded on the chain, and covering **every**
+artifact on the trail now counts. These never count:
+
+- API-key approvals, including every `fides approve` from the CLI (API keys are
+  not a login);
+- delegated (`on_behalf_of`) approvals, including ones recorded before the
+  switch was turned on;
+- portal Basic Auth (`approver_kind=basic`);
+- deployer sign-offs;
+- approvals recorded before the approval chain existed;
+- an approval whose digests do not cover an artifact reported after it. The gate
+  lists those identities under `approvals.stale`; approve again.
+
+With the switch off (the default), the count is unchanged.
+
 ## Common `compliant: false` causes
 
 - **Committer also approves/deploys** — same email in two roles; the shared

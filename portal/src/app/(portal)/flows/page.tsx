@@ -160,6 +160,13 @@ export default function Flows() {
     } catch (e) { setErr(String((e as Error).message || e)); }
   };
 
+  const withdrawTrail = async (trailId: string) => {
+    try {
+      await apiPost(`/api/v1/trails/${trailId}/approvals`, { action: "revoke" });
+      evalGate(trailId);
+    } catch (e) { setErr(String((e as Error).message || e)); }
+  };
+
 
   const selTrails = expanded === trailFlow ? trailList.items : [];
   const activity = selTrails.length
@@ -257,6 +264,7 @@ export default function Flows() {
                                   <div className="flex shrink-0 gap-2">
                                     <button onClick={() => evalGate(t.id)} className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">Change Gate</button>
                                     <button onClick={() => approveTrail(t.id)} className="rounded-md border border-border px-3 py-1.5 text-xs">Approve</button>
+                                    <button onClick={() => withdrawTrail(t.id)} className="rounded-md border border-border px-3 py-1.5 text-xs">Withdraw</button>
                                     <button onClick={() => verifyTrail(t.id)} className="rounded-md border border-border px-3 py-1.5 text-xs">Verify chain</button>
                                     <a href={`/api/v1/trails/${t.id}/audit-package`} className="rounded-md border border-border px-3 py-1.5 text-xs">Download audit</a>
                                   </div>

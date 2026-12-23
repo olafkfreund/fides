@@ -650,9 +650,70 @@ design.
 
 ## Deviations
 
-None yet.
+- **Step 5, gate error handling.** The old approvals query in
+  `computeChangeGate` ignored a query error and read it as "no
+  approvals" (`if arows, aerr := …; aerr == nil`). `effectiveApprovals`
+  returns the error, and the gate returns it as a 500. This follows the
+  file's own rule that a dropped row must not read as a short result.
+- **Step 6, red runs.** The server subtest `approval chain` could not show
+  a behavioural red: before the change it did not compile
+  (`auditpack.Result` had no `LegacyApprovals`), and with only the field
+  added it would pass trivially. The CLI test's red stopped at its first
+  case (`t.Fatalf`), so the tampered-row case was observed only green
+  (exit 2, `invalid approval chain`).
+- **Step 7, portal build.** The documented build fails on the unchanged
+  HEAD too: `npm ci` does not install `zod-to-json-schema`, an optional
+  peer of `@mcp-b/webmcp-ts-sdk` that Turbopack still resolves. Not fixed
+  here (out of scope; a `package.json` change). Compilation of this change
+  was proven in a scratch copy with that peer added (Evidence 7).
 
 ## Evidence
+
+- 1: pkg/ledger/approval.go
+- 1: pkg/ledger/approval_test.go
+- 1: `go test ./pkg/ledger/ -run 'Approval' -count=1 -v` → PASS (TestApprovalHashKnownAnswer, TestVerifyApprovals)
+- 2: pkg/api/approval_chain_integration_test.go
+- 2: `go test -p 1 ./pkg/api/ -run '^TestIntegrationApprovalChain$' -count=1 -v -timeout 30m` (unchanged code, postgres:15-alpine on 55471) → FAIL on every subtest, `covered/gate` included (`approvals.stale missing`); causes as planned: `column "action" does not exist` (row subtests, rollback-cycle), UPDATE/DELETE not refused (trigger), stale/deployer/basic/legacy/delegated-flip counted as human with the switch on, revoke stored as an approval, SoD control still `passed` after the deployer withdrew
+- 3 red: the step 2 run → `trigger/sql` FAIL (`UPDATE … err = <nil>, want append-only`, same for DELETE), `rollback-cycle/sql` FAIL (`column "action" … does not exist`)
+- 3: pkg/db/migrations/0035_trail_approval_chain.sql
+- 3: pkg/db/rollback/0035_trail_approval_chain.down.sql
+- 3: pkg/api/attestation_schema_integration_test.go
+- 3: pkg/api/exceptions_integration_test.go
+- 3: pkg/api/approvals_delegation_test.go
+- 3: `go test -p 1 ./pkg/api/ -run '^TestIntegrationApprovalChain$/^(trigger|rollback-cycle)$/^sql$' -count=1 -v -timeout 30m` → PASS (trigger/sql incl. trail and tenant cascades, rollback-cycle/sql); `go test -p 1 ./pkg/db/ -count=1` → ok; constraint name confirmed as Postgres's default `<table>_<cols>_key` in a scratch schema
+- 4 red: the step 2 run → every `row`/`row-on` subtest FAIL (`append-only/row`, `digests/row`, `delegated-flip/row`, `delegated-flip/row-on`, `basic/row`, `revoke/row` (`status = approved, want revoked`), `service-identity/row`, `future-legacy/row`, `concurrent/row`), all on `column "action" does not exist` or the upsert
+- 4: pkg/api/approvals.go
+- 4: pkg/auth/auth.go
+- 4: pkg/api/service_accounts.go
+- 4: pkg/api/auth_middleware.go
+- 4: `go test -p 1 ./pkg/api/ -run '^TestIntegrationApprovalChain$/[^/]+/^(row|row-on|sql)$' -count=1 -v -timeout 30m` → PASS (all 12 row/row-on/sql subtests); `go test -p 1 ./pkg/api/ -run 'Delegation|ChangeGateHonoursException|ServiceAccount' -count=1 -timeout 30m` → ok
+- 5 red: the step 2 run → every `gate` subtest FAIL: `covered/gate` (`stale missing`), `stale/gate`, `delegated-flip/gate` (`switch on, same rows: human_approvers = 2, want 1`), `deployer/gate`, `basic/gate` (`switch on: human_approvers = 1, want 0`), `revoke/gate` (revoked approver still counted), `legacy/gate`, `sod-withdraw/gate` (`after the only deployer withdrew: control passed, want missing`)
+- 5: pkg/api/change_gate.go
+- 5: pkg/api/sod.go
+- 5: `go test -p 1 ./pkg/api/ -run '^TestIntegrationApprovalChain$' -count=3 -v -timeout 30m` → ok, 105 PASS (35 per run: every case and subtest), 0 FAIL; `go test -p 1 ./pkg/api/ -run 'SoD|SegregationOfDuties|Delegation|ChangeGate|Pagination|SignedAudit' -count=1 -timeout 30m` → ok
+- 6 red: `go test ./cmd/cli/ -run 'TestVerifyPackApprovalChain' -count=1 -v` (before the verifier change) → FAIL: `got exit 0, expected 0 and "1 approvals predate the approval chain"` (the legacy-note case; the test stops there, so the tampered case was not reached in the red run); the server subtest `approval chain` did not compile before the change (`got.LegacyApprovals undefined`), see Deviations
+- 6: pkg/auditpack/verify.go
+- 6: pkg/auditpack/evidence.go
+- 6: cmd/cli/audit_pack.go
+- 6: cmd/cli/audit_pack_test.go
+- 6: pkg/api/signed_audit_integration_test.go
+- 6: `go test ./pkg/auditpack/ ./cmd/cli/ -run 'VerifyPack|Archive|Retained' -count=1 -v` → PASS (TestVerifyPackApprovalChain: legacy note printed, tampered row → exit 2 `invalid approval chain`); `go test -p 1 ./pkg/api/ -run '^TestSignedAuditPackIntegration$' -count=1 -v -timeout 30m` → PASS, incl. new subtest `approval_chain` (real POSTs → signed export → `auditpack.Verify`, `LegacyApprovals == 0`, 3 rows with chain fields, last is bob's revoke)
+- 7: cmd/cli/governance.go
+- 7: cmd/cli/integrations_cover2_test.go
+- 7: portal/src/app/(portal)/flows/page.tsx
+- 7: `go build ./... && go test ./cmd/cli/ -run 'HandleApprove' -count=1 -v` → PASS (plain approve sends no `action`; `--revoke` sends `action: revoke` to the same path); `grep -n 'action: "revoke"' "portal/src/app/(portal)/flows/page.tsx"` → 1 line (165)
+- 7: `cd portal && NODE_ENV=development npm ci --include=dev && unset NODE_ENV && npm run build` → ci 0, build exit 1 `Module not found: Can't resolve 'zod-to-json-schema'` (from `@mcp-b/webmcp-ts-sdk`); the same build of unchanged HEAD in a scratch copy fails identically (pre-existing, see Deviations). With the optional peer added in the scratch copy only (`npm i --no-save zod-to-json-schema@3.25.2`): HEAD build → exit 0, this change's `flows/page.tsx` → exit 0, and the "Withdraw" button is in the emitted chunk. No `portal/out`, `.next` or `web/` output left in the worktree
+- 8: docs/UPGRADING.md
+- 8: docs/segregation-of-duties.md
+- 8: web/segregation-of-duties.md
+- 8: docs/cli-reference.md
+- 8: web/cli-reference.md
+- 8: docs/features.md
+- 8: `bash scripts/check-docs-web-parity.sh` → exit 0 ("docs/ and web/ document the same sections."); `grep -n -E '^## (Approvals are append-only|Admission webhook)' docs/UPGRADING.md` → 10 and 41; `grep -c FIDES_REQUIRE_HUMAN_APPROVAL` → 2, 2, 1, 1, 1 on the five docs; `markdownlint-cli2` on the six changed docs → 0 errors
+- 9: `go build ./... && go vet ./...` → ok; `go test -p 1 -count=1 ./...` (no DSN) → exit 0, 32 packages ok
+- 9: `go test -p 1 ./pkg/db/ ./pkg/api/ ./pkg/events/ ./pkg/servicenow/ ./cmd/mcp/ -run 'Integration|EndToEnd' -v -timeout 30m` (keyword DSN, postgres:15-alpine on 55471) → all 5 packages ok, 716 PASS, 0 FAIL, 0 SKIP
+- 9: `go test -p 1 ./pkg/api/ -count=1 -timeout 30m` with the DSN (incl. TestChangeGateHonoursException and the delegation tests) → ok
+- 9: `GOTOOLCHAIN=go1.26.0 GOFLAGS= go run github.com/securego/gosec/v2/cmd/gosec@v2.28.0 -exclude-dir=.devenv -exclude-dir=portal -severity medium -confidence high -quiet ./...` → rc 0, no issues
 
 ## Review triage
 

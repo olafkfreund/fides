@@ -57,6 +57,7 @@ func (s *Server) authServiceAccountKey(ctx context.Context, token string) *auth.
 	}
 	var (
 		orgID       uuid.UUID
+		accountID   uuid.UUID
 		role        string
 		enabled     bool
 		keyID       uuid.UUID
@@ -67,10 +68,10 @@ func (s *Server) authServiceAccountKey(ctx context.Context, token string) *auth.
 		readOnly    bool
 	)
 	err := s.DB.QueryRowContext(ctx,
-		`SELECT sa.org_id, sa.role, sa.enabled, sa.may_delegate_approvals,
+		`SELECT sa.org_id, sa.id, sa.role, sa.enabled, sa.may_delegate_approvals,
 		        k.id, k.key_hash, k.expires_at, k.revoked_at, k.read_only
 		 FROM service_account_keys k JOIN service_accounts sa ON sa.id = k.service_account_id
-		 WHERE k.prefix = $1`, prefix).Scan(&orgID, &role, &enabled, &mayDelegate, &keyID, &keyHash, &expiresAt, &revokedAt, &readOnly)
+		 WHERE k.prefix = $1`, prefix).Scan(&orgID, &accountID, &role, &enabled, &mayDelegate, &keyID, &keyHash, &expiresAt, &revokedAt, &readOnly)
 	if err != nil {
 		return nil
 	}
@@ -87,7 +88,7 @@ func (s *Server) authServiceAccountKey(ctx context.Context, token string) *auth.
 		// Best-effort last-used stamp for unscoped keys.
 		_, _ = s.DB.ExecContext(ctx, `UPDATE service_account_keys SET last_used_at = now() WHERE id = $1`, keyID)
 	}
-	return &auth.Principal{OrgID: orgID, Role: role, Kind: "service", ReadOnly: readOnly, MayDelegateApprovals: mayDelegate && !readOnly}
+	return &auth.Principal{OrgID: orgID, Role: role, Kind: "service", ReadOnly: readOnly, MayDelegateApprovals: mayDelegate && !readOnly, ServiceAccountID: accountID}
 }
 
 // ----- management handlers (Admin only) -----

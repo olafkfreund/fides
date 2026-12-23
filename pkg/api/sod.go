@@ -122,6 +122,16 @@ func evaluateSegregationOfDuties(committer string, approvers, deployers []string
 // change-gate verdict and `fides approve` so the evidence is refreshed on
 // every gate/approval action.
 func (s *Server) recordSegregationOfDutiesAttestation(ctx context.Context, orgID, trailID uuid.UUID) (sodAttestation, error) {
+	result, err := s.evaluateTrailSoD(ctx, orgID, trailID)
+	if err != nil {
+		return sodAttestation{}, err
+	}
+	return s.recordSoDResult(ctx, orgID, trailID, result)
+}
+
+// evaluateTrailSoD evaluates segregation of duties from the trail's committer
+// tag and its effective approvals, without recording anything.
+func (s *Server) evaluateTrailSoD(ctx context.Context, orgID, trailID uuid.UUID) (sodAttestation, error) {
 	var tagsBytes []byte
 	if err := s.q(ctx).QueryRowContext(ctx,
 		`SELECT COALESCE(tags, '{}'::jsonb) FROM trails WHERE id = $1`, trailID).Scan(&tagsBytes); err != nil {
@@ -129,33 +139,23 @@ func (s *Server) recordSegregationOfDutiesAttestation(ctx context.Context, orgID
 	}
 	committer := identityFromTags(unmarshalJSONB(tagsBytes))
 
-	var approvers, deployers []string
-	rows, err := s.q(ctx).QueryContext(ctx,
-		`SELECT approved_by, COALESCE(NULLIF(role, ''), 'approver') FROM trail_approvals WHERE trail_id = $1 ORDER BY created_at`, trailID)
+	entries, err := s.effectiveApprovals(ctx, orgID, trailID)
 	if err != nil {
 		return sodAttestation{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var by, role string
-		if err := rows.Scan(&by, &role); err != nil {
-			rows.Close()
-			return sodAttestation{}, err
-		}
-		if role == "deployer" {
-			deployers = append(deployers, by)
+	var approvers, deployers []string
+	for _, e := range entries {
+		if e.role == "deployer" {
+			deployers = append(deployers, e.by)
 		} else {
-			approvers = append(approvers, by)
+			approvers = append(approvers, e.by)
 		}
 	}
-	// A failed iteration must not read as a short result.
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return sodAttestation{}, err
-	}
-	rows.Close()
+	return evaluateSegregationOfDuties(committer, approvers, deployers), nil
+}
 
-	result := evaluateSegregationOfDuties(committer, approvers, deployers)
+// recordSoDResult chains an evaluated SoD result into the trail's ledger.
+func (s *Server) recordSoDResult(ctx context.Context, orgID, trailID uuid.UUID, result sodAttestation) (sodAttestation, error) {
 
 	// Incomplete evidence (a role not yet recorded) is not a violation: skip
 	// recording so the attestation stays MISSING — still gate-blocking — rather

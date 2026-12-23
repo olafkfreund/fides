@@ -361,7 +361,8 @@ fides approve --trail <trail-id> --role deployer --reason "prod deploy"
   one human approval; a missing sign-off raises the risk score.
 - **On-behalf-of approval delegation**: `POST /api/v1/trails/{id}/approvals` accepts
   an optional `on_behalf_of` (human email) so a shared service token — e.g. the SARC
-  portal — can record a real human approval that counts toward four-eyes. Default-deny:
+  portal — can record a real human approval that counts toward four-eyes (unless
+  `FIDES_REQUIRE_HUMAN_APPROVAL=true`, which never counts a delegated approval). Default-deny:
   honored only when `FIDES_DELEGATED_APPROVAL_ENABLED=true`, the caller is an Admin
   service token, and `on_behalf_of` is a valid email matching a known org user. When
   honored the approval is recorded with `approver_kind=session` and the delegating

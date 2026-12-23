@@ -183,7 +183,11 @@ func TestRecordApprovalDelegationIntegration(t *testing.T) {
 			Scan(&by, &kind, &delegatedBy)
 		return
 	}
-	reset := func() { mustExec(t, pool, `DELETE FROM trail_approvals WHERE trail_id=$1`, trail) }
+	// Approvals are append-only (#571), so each subtest gets a fresh trail.
+	reset := func() {
+		trail = uuid.New()
+		mustExec(t, pool, `INSERT INTO trails (id,flow_id,name,git_commit) VALUES ($1,$2,$3,'abc123')`, trail, flow, trail.String())
+	}
 
 	t.Run("flag off -> on_behalf_of ignored, attributed to token", func(t *testing.T) {
 		reset()

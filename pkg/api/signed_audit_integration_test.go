@@ -222,6 +222,52 @@ func TestSignedAuditPackIntegration(t *testing.T) {
 		t.Fatal("same-tenant artifact referenced by an attestation was missing")
 	}
 
+	// #571: a real approval POST is exported with its chain and verifies offline.
+	t.Run("approval chain", func(t *testing.T) {
+		chainTrail := uuid.New()
+		mustExec(t, f.pool, `INSERT INTO trails (id, flow_id, name) VALUES ($1, $2, $3)`, chainTrail, f.own["flow"], "approval-chain-pack")
+		mustExec(t, f.pool, `INSERT INTO artifacts (sha256, org_id, trail_id, name, type) VALUES ($1, $2, $3, 'x', 'docker')`,
+			fmt.Sprintf("%064x", 0x571571), org, chainTrail)
+		orgID := uuid.MustParse(org)
+		for _, step := range []struct{ who, action string }{{"alice", "approve"}, {"bob", "approve"}, {"bob", "revoke"}} {
+			p := &auth.Principal{OrgID: orgID, Kind: "session", Role: auth.RoleWriter, Email: step.who + "@example.invalid"}
+			if rec := invokeRecordApproval(t, f.server, p, chainTrail, map[string]any{"action": step.action}); rec.Code != http.StatusCreated {
+				t.Fatalf("%s %s = %d %s", step.who, step.action, rec.Code, rec.Body.String())
+			}
+		}
+		rec := serveMutation(t, f.handler, "GET /api/v1/trails/"+chainTrail.String()+"/signed-audit-pack", "", auditor, http.StatusOK, "")
+		sig, err := base64.StdEncoding.DecodeString(rec.Header().Get(auditpack.SignatureHeader))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pack := rec.Body.Bytes()
+		got, err := auditpack.Verify(bytes.NewReader(pack), sig, trust)
+		if err != nil || got.LegacyApprovals != 0 {
+			t.Fatalf("approval chain pack: legacy=%d err=%v", got.LegacyApprovals, err)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(pack), int64(len(pack)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		approvalsFile, err := zr.Open("approvals.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer approvalsFile.Close()
+		var exported []map[string]any
+		if err := json.NewDecoder(approvalsFile).Decode(&exported); err != nil {
+			t.Fatal(err)
+		}
+		if len(exported) != 3 || exported[2]["action"] != "revoke" || exported[2]["approved_by"] != "bob@example.invalid" {
+			t.Fatalf("approvals.json = %v", exported)
+		}
+		for _, row := range exported {
+			if row["artifact_digests"] == nil || row["entry_hash"] == nil {
+				t.Fatalf("exported row lacks chain fields: %v", row)
+			}
+		}
+	})
+
 	t.Run("key rotation", func(t *testing.T) {
 		rotated := writeAuditFixtureKey(t, keyPath)
 		after, sig := get(t, http.StatusOK)

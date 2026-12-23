@@ -38,6 +38,18 @@ func (s *Server) computeChangeGate(ctx context.Context, orgID, trailID uuid.UUID
 	}
 	rows.Close()
 
+	// A recorded SoD verdict stays in history after a role is withdrawn, so
+	// re-evaluate it live: an incomplete one is missing evidence again (#571).
+	if _, ok := typeCompliant[SegregationOfDutiesAttestationType]; ok {
+		live, err := s.evaluateTrailSoD(ctx, orgID, trailID)
+		if err != nil {
+			return nil, err
+		}
+		if live.incomplete {
+			delete(typeCompliant, SegregationOfDutiesAttestationType)
+		}
+	}
+
 	var nonCompliant, totalAtt int
 	_ = s.q(ctx).QueryRowContext(ctx,
 		`SELECT count(*) FILTER (WHERE NOT is_compliant), count(*) FROM attestations WHERE trail_id = $1`, trailID).
@@ -103,30 +115,30 @@ func (s *Server) computeChangeGate(ctx context.Context, orgID, trailID uuid.UUID
 	// approver). humanApprovers counts any human (session) sign-off, either role.
 	approverList := []string{}
 	deployerList := []string{}
+	stale := []string{}
 	humanApprovers := 0
-	if arows, aerr := s.q(ctx).QueryContext(ctx,
-		`SELECT approved_by, approver_kind, COALESCE(NULLIF(role, ''), 'approver') FROM trail_approvals WHERE trail_id = $1 ORDER BY created_at`, trailID); aerr == nil {
-		defer arows.Close()
-		for arows.Next() {
-			var by, kind, role string
-			if arows.Scan(&by, &kind, &role) == nil {
-				if role == "deployer" {
-					deployerList = append(deployerList, by)
-				} else {
-					approverList = append(approverList, by)
-				}
-				if kind == "session" {
-					humanApprovers++
-				}
-			}
+	entries, err := s.effectiveApprovals(ctx, orgID, trailID)
+	if err != nil {
+		return nil, err
+	}
+	current := []string{}
+	if humanApprovalRequired() {
+		if current, err = s.trailArtifactDigests(ctx, orgID, trailID); err != nil {
+			return nil, err
 		}
-		// A dropped row here changes the verdict, so it cannot be
-		// treated as "no rows".
-		if rerr := arows.Err(); rerr != nil {
-			arows.Close()
-			return nil, rerr
+	}
+	for _, e := range entries {
+		if e.role == "deployer" {
+			deployerList = append(deployerList, e.by)
+		} else {
+			approverList = append(approverList, e.by)
 		}
-		arows.Close()
+		counts, uncovered := countsAsHuman(e, current)
+		if counts {
+			humanApprovers++
+		} else if uncovered {
+			stale = append(stale, e.by)
+		}
 	}
 
 	// Evaluate each control against the trail's per-type compliance + waivers.
@@ -212,6 +224,7 @@ func (s *Server) computeChangeGate(ctx context.Context, orgID, trailID uuid.UUID
 			"four_eyes":       humanApprovers >= 2,
 			"approvers":       approverList,
 			"deployers":       deployerList,
+			"stale":           stale,
 		},
 		"summary": summary,
 	}, nil
@@ -244,4 +257,22 @@ func (s *Server) handleChangeGate(w http.ResponseWriter, r *http.Request) {
 		out["segregation_of_duties"] = sod
 	}
 	writeJSON(w, out)
+}
+
+// trailArtifactDigests lists the digests bound to the trail now.
+func (s *Server) trailArtifactDigests(ctx context.Context, orgID, trailID uuid.UUID) ([]string, error) {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT sha256 FROM artifacts WHERE trail_id = $1 AND org_id = $2`, trailID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }

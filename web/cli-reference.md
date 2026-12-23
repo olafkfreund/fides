@@ -160,7 +160,7 @@ they work in a pipeline before anything has been recorded.
 | `fides cra export --case <id> --file <stage.json>` | Save a draft worksheet for filing in the ENISA platform |
 | `fides cra submit --case <id> --file <submission.json>` | Record the actual filing that an operator confirms |
 | `fides change-gate --trail <id>` | Evidence-backed approve/hold verdict + 0–100 risk score (exits 2 on HOLD) |
-| `fides approve --trail <id> [--reason <r>] [--role approver\|deployer]` | Record a segregation-of-duties approval (human vs machine; four-eyes = 2 distinct humans); refreshes the trail's `segregation-of-duties` attestation proving committer != approver != deployer |
+| `fides approve --trail <id> [--reason <r>] [--role approver\|deployer] [--revoke]` | Record (or, with `--revoke`, withdraw) a segregation-of-duties approval (human vs machine; four-eyes = 2 distinct humans); refreshes the trail's `segregation-of-duties` attestation proving committer != approver != deployer. Never counts as the human approval when `FIDES_REQUIRE_HUMAN_APPROVAL=true` (API keys are not a login) |
 
 ## EU AI Act model provenance
 
