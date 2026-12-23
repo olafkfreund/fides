@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 581
 tiers:
   1: "standard — new fixtures and a golden guard test; green on the unchanged parsers is its check"
