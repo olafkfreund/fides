@@ -23,6 +23,7 @@ files:
   - pkg/api/attestation_schema_integration_test.go  # the migration helper's file list
   - pkg/api/swagger.go
   - cmd/cli/attestation_types.go
+  - cmd/cli/main.go  # top-level help lists the subcommands (codex r1 F7)
   - cmd/cli/attestation_types_test.go
   - docs/UPGRADING.md
   - docs/cli-reference.md
@@ -40,15 +41,14 @@ Today `evaluateAttestationTypeCompliance`
 (`pkg/api/attestation_schema.go:306-328`) returns `compliant: true` when the
 tenant has no `attestation_types` row for the type (`:314-316`).
 `checkAttestationType` does the same for a row with no schema and no jq
-rules (`:343-344`). Ingest stores that verdict (`ingest_handlers.go:203-208`).
+rules (`:343-344`). Ingest stores that verdict (`ingest_handlers.go:212-217`).
 The change gate (`change_gate.go:19-20`), the compliance API
 (`compliance_handlers.go:48`) and admission (`pkg/admission/checker.go:48`)
 all trust it.
 
-**Base.** Steps 3 and 4 call `isReservedAttestationType` from #569
-(`pkg/api/reserved_types.go`, PR #596). The lead merges #569 first (order 1
-of 7) and rebases this branch onto that `main` before Phase B. Steps 1 and 2
-do not need it.
+**Base.** The branch is rebased onto `fix/569-reserved-attestation-types`
+(`05d6e35`), so `isReservedAttestationType` (`pkg/api/reserved_types.go`)
+is present for steps 3 and 4. #569 merges first.
 
 Decisions (spec D1–D5):
 
@@ -64,6 +64,10 @@ Decisions (spec D1–D5):
     `is_compliant = false` and exactly one validation error:
     `Code: "schema_missing"`, with the message
     `no JSON Schema or jq rules are registered for attestation type "<type>"`.
+  - An empty `type_name` gets no special case (codex r1 F3). It is
+    schema-less unless the tenant registered a type named `""` with a
+    schema or jq rules; the create handler accepts that name
+    (`attestation_types.go:54-66`).
 - **D2:** `GET /api/v1/attestation-types/schemaless` is open to any
   authenticated role. It returns
   `{"strict_attestation_schemas": bool, "types": [...]}`, one entry per
@@ -71,8 +75,15 @@ Decisions (spec D1–D5):
   - `type_name` and `registered`;
   - the `attestations` and `compliant_attestations` counts;
   - `trail_count`, and `trails`: up to 50 trail ids ordered by id, for
-    trails that hold a compliant attestation of the type;
+    trails on which the type is **met** today, i.e. `bool_and(is_compliant)`
+    per trail and type, as the gate computes it. A trail where the type
+    already fails is not listed;
   - `controls`: the keys of non-archived controls that require the type.
+
+  The report lists **candidates, not a prediction** (codex r1 F2): a
+  listed control changes verdict only if it is not waived and not already
+  failing or missing another type. The OpenAPI description and
+  `UPGRADING.md` say so.
 
   The CLI gets `fides attestation-type schemaless`. There is no MCP tool:
   it is not trivial, because `cmd/mcp/read_only_test.go:46` requires a
@@ -82,14 +93,24 @@ Decisions (spec D1–D5):
   attest fetch) never meet it. `strictSchemaExempt(t)` is
   `isReservedAttestationType(t) || t == "code.authorship"`. Ingest and the
   report both use it. `code.authorship` already has a built-in, fail-closed
-  check (`ingest_handlers.go:214-224`). This is the smaller option: no
+  check (`ingest_handlers.go:219-233`). This is the smaller option: no
   schemas to write for the server's types.
-- **D4:** the setting is read inside the ingest transaction, so it covers
-  attestations recorded after it commits. Stored rows are never rewritten.
+- **D4:** the setting is read inside the ingest transaction. Stored rows
+  are never rewritten.
+  - **The boundary is the settings read** (codex r1 F1). An ingest that
+    reads the setting after the Admin's `POST` commits applies it.
+  - An ingest already in flight may have read the old value and commit
+    after the `POST` returns, once it gets the trail's chain lock
+    (`attestation_chain.go:72`). That window is one request long.
+  - It is documented, not coordinated: a shared lock would serialize every
+    ingest of a tenant.
   - The gate keeps reading the stored `bool_and(is_compliant)` for each
     type.
   - An old compliant schema-less attestation keeps a trail's type met until
     a new attestation of that type lands on that trail.
+  - Turn the setting on only after every ingest replica runs the new image.
+    Rollback keeps the stored value; clear it before rolling back if it
+    must stay off after a later roll-forward (codex r1 F6).
 - **D5:** a new top section in `docs/UPGRADING.md`, plus OpenAPI for the
   report and the settings pair. The CLI and features docs are updated in
   both `docs/` and `web/`.
@@ -154,17 +175,39 @@ Decisions (spec D1–D5):
    - In the same file, add `TestIntegrationAttestationSettingsRLS`,
      following `TestCRARemindersIntegration`
      (`cra_reminders_integration_test.go:19-70`).
-     - Run `db.Migrate` and `db.ApplyRLS`, then create a login role that is
-       not a superuser and grant it `SELECT, INSERT, UPDATE` on the table.
-     - Inside `db.WithOrgScope(org A)`, insert A's row.
-     - Inside `db.WithOrgScope(org B)`, a `SELECT` of A's row returns no
-       row, and an `INSERT` with `org_id = A` fails the policy.
+     - Run `db.Migrate` and `db.ApplyRLS`.
+     - The migration's grant (codex r1 F4). If `fides_app` does not exist,
+       `CREATE ROLE fides_app NOLOGIN`, and register a cleanup that runs
+       `DROP OWNED BY fides_app; DROP ROLE fides_app` only when the test
+       created it.
+       - Then execute the 0035 file text again: it is idempotent, and its
+         `IF EXISTS` grant now fires.
+       - Assert `has_table_privilege('fides_app',
+         'tenant_attestation_settings', p)` for `SELECT`, `INSERT` and
+         `UPDATE`.
+       - No test in the repo references `fides_app` today, so nothing else
+         depends on its absence.
+     - Create a login role that is not a superuser, with
+       `GRANT USAGE ON SCHEMA public` and `GRANT SELECT ON organizations`.
+       Grant table access **only** through `GRANT fides_app TO <role>`, so
+       the writes below exercise the migration's grant.
+     - Use three orgs, A, B and C, none with a settings row.
+     - Inside `db.WithOrgScope(A)`, insert A's row: it succeeds (grant and
+       policy allow it).
+     - Inside `db.WithOrgScope(B)`:
+       - a `SELECT` of A's row returns no row;
+       - an `INSERT` with `org_id = C` fails with `*pq.Error` code `42501`
+         (an RLS `WITH CHECK` denial; C has no row, so no duplicate key is
+         possible);
+       - an `UPDATE … WHERE org_id = A` affects 0 rows.
 
    → verify by `go test -p 1 ./pkg/api/ ./pkg/db/ -run '^(TestIntegrationAttestationSettings|TestIntegrationAttestationSettingsRLS|TestEveryOrgScopedTableHasAnRLSPolicyIntegration|TestMutationAuthorizationIntegration)$' -count=1 -v -timeout 30m`
    with `FIDES_TEST_DB_DSN` set, plus
    `go test ./pkg/api -run '^TestMutationRouteInventory$' -count=1`.
    - Red, before the code: both new tests fail. The routes return 404 or
      405, and the table does not exist.
+   - Check that the tests ran (`--- PASS`, not `--- SKIP`): without
+     `FIDES_TEST_DB_DSN` they skip.
    - Green afterwards.
 
    Deps: none
@@ -191,6 +234,8 @@ Decisions (spec D1–D5):
      `validation_errors` with `GET /api/v1/attestations/{id}`, as
      `attestation_schema_integration_test.go:72-90` does.
    - Set the flag with the step 1 endpoint.
+   - Each case is its own `t.Run` subtest, so a fatal assertion in one does
+     not hide the red result of the others.
    - Cases:
      1. Flag off (no row, then an explicit `false`): an unknown type
         `release-check` with `{"ok":false}` is compliant, and
@@ -200,7 +245,13 @@ Decisions (spec D1–D5):
         `"release-check"`.
      3. Flag on, a type registered with neither schema nor rules
         (`{"name":"bare"}`): non-compliant, `schema_missing`.
-     4. Flag on, an empty `type_name`: non-compliant, `schema_missing`.
+     4. Empty `type_name` (codex r1 F3), two subtests:
+        - 4a. Flag on, with no type named `""`: non-compliant,
+          `schema_missing`, and the message contains `""`.
+        - 4b. Flag on, after inserting a type named `""` with jq rule
+          `.ok == true` directly into `attestation_types` (the create
+          handler accepts it too): a typeless `{"ok":true}` report is
+          compliant. Delete the row afterwards.
      5. Flag on, a jq-only type (`{"name":"jqonly","jq_rules":[".ok ==
         true"]}`) with `{"ok":true}`: compliant. A type with a schema and a
         valid payload: compliant.
@@ -210,28 +261,36 @@ Decisions (spec D1–D5):
      7. Flag on, `POST /api/v1/flags/changed` as a Writer: the stored
         `flag.changed` attestation is compliant. Copy the body shape from
         `flags_integration_test.go`.
-     8. D4: with the flag off, record an unknown-type attestation on a
-        fresh trail (compliant), then turn the flag on.
-        - Its stored `is_compliant` is still true.
-        - `s.computeChangeGate` for that trail gives the same verdict as
-          before the flip.
-        - A new attestation of the same type on that trail is stored
-          non-compliant.
+     8. D4 (codex r1 F5).
+        - Seed an **unwaived** control `strict-probe` with
+          `required_types = ARRAY['probe-type']`, on the own org. The
+          fixture's `fixture` control is waived and needs a different type;
+          do not rely on it.
+        - With the flag off, record a `probe-type` attestation on a fresh
+          trail (compliant). `s.computeChangeGate(ctx, org, trail)` (as in
+          `exceptions_integration_test.go:65`) lists `strict-probe` in
+          `passed`.
+        - Turn the flag on. The stored `is_compliant` is still true, and
+          `strict-probe` is still in `passed`.
+        - Report a new `probe-type` attestation on the same trail. It is
+          stored non-compliant, and `strict-probe` is now in `failed`.
+        - Assert on the control lists, not on `recommendation`: the gate
+          also needs a human sign-off to approve (`change_gate.go:183`).
      9. Flag on for `f.other["org"]` only: the own tenant's unknown type
         stays compliant.
 
    → verify by `go test -p 1 ./pkg/api/ -run '^TestIntegrationStrictAttestationSchemas$' -count=1 -v -timeout 30m`.
-   Expected red: cases 2, 3, 4 and 8 (the last sub-assertion) fail; every
-   other case passes.
+   Expected red: subtests 2, 3, 4a and 8 (its last two assertions) fail;
+   every other subtest passes. Check that they ran rather than skipped.
    Deps: 1
    Traps:
    - The test name must contain `Integration` so that CI's
      `-run 'Integration|EndToEnd'` selects it.
    - Use a fresh trail per case: the gate groups by trail.
 
-3. **Ingest.** `pkg/api/ingest_handlers.go:203-208`. After the `check, err
-   := s.evaluateAttestationTypeCompliance(…)` error branch, and before
-   `isCompliant := check.compliant`, insert:
+3. **Ingest.** `pkg/api/ingest_handlers.go:212-217`. After the `check, err
+   := s.evaluateAttestationTypeCompliance(…)` error branch (`:212-216`),
+   immediately before `isCompliant := check.compliant` (`:217`), insert:
    - `if schemaless(check) && !strictSchemaExempt(req.TypeName)`. Read
      `strict, err := s.strictAttestationSchemas(r.Context(), orgID)`; on an
      error, `internalError` and return.
@@ -248,16 +307,16 @@ Decisions (spec D1–D5):
        one-line comment: server-written types (#569) and types with a
        built-in check.
 
-   → verify by the step 2 command: all 9 cases pass. Then
+   → verify by the step 2 command: every subtest passes. Then
    `go test -p 1 ./pkg/api/ -run 'Integration' -count=1 -timeout 30m`:
    no existing test changes verdict.
-   Deps: 2, and the #569 base
+   Deps: 2
    Traps:
    - Do **not** change `evaluateAttestationTypeCompliance`: the server
      writers share it (D3).
    - `r` is the transaction-scoped request at that point
-     (`ingest_handlers.go:192-202`), so the setting read joins the append
-     transaction (D4).
+     (`ingest_handlers.go:201-211`), so the setting read joins the append
+     transaction (D4). The boundary is that read (D4); no extra locking.
    - Read the setting only on the schema-less path, so a registered type
      costs no extra query.
    - `check.policy` stays nil for an unknown type. `appendAttestation`
@@ -267,16 +326,22 @@ Decisions (spec D1–D5):
 4. **The report and the CLI.**
    - `strict_schemas.go`: `handleSchemalessReport`.
      - `principalOrg`, then the setting through `strictAttestationSchemas`.
-     - One query over the tenant's attestations, joined `attestations a →
-       trails t → flows f` with `f.org_id = $1`, `LEFT JOIN
-       attestation_types at ON at.org_id = $1 AND at.name = a.type_name`.
-     - `WHERE at.id IS NULL OR (at.schema IS NULL AND
-       COALESCE(cardinality(at.jq_rules), 0) = 0)`, `GROUP BY a.type_name,
-       (at.id IS NOT NULL)`.
-     - It selects `count(*)`, `count(*) FILTER (WHERE a.is_compliant)`,
-       `count(DISTINCT a.trail_id) FILTER (WHERE a.is_compliant)` and
-       `(array_agg(DISTINCT a.trail_id ORDER BY a.trail_id) FILTER (WHERE
-       a.is_compliant))[1:50]`.
+     - One query in two levels (codex r1 F2).
+     - Inner: the tenant's attestations, joined `attestations a → trails t
+       → flows f` with `f.org_id = $1`, `LEFT JOIN attestation_types at ON
+       at.org_id = $1 AND at.name = a.type_name`, filtered by `WHERE at.id
+       IS NULL OR (at.schema IS NULL AND COALESCE(cardinality(at.jq_rules),
+       0) = 0)`.
+     - The inner level groups by `a.type_name, (at.id IS NOT NULL),
+       a.trail_id`. It selects `count(*)`, `count(*) FILTER (WHERE
+       a.is_compliant)`, and `bool_and(a.is_compliant) AS met`: the gate's
+       per-trail rule.
+     - Outer: group that by `type_name, registered`, selecting
+       `sum(n)`, `sum(compliant_n)`, `count(*) FILTER (WHERE met)` as
+       `trail_count`, and `(array_agg(trail_id ORDER BY trail_id) FILTER
+       (WHERE met))[1:50]` as `trails`.
+     - The empty name needs no special case: the join on `at.name =
+       a.type_name` also matches a type named `""` (F3).
      - Skip any row where `strictSchemaExempt` holds.
      - Then a second query, `SELECT key, required_types FROM controls WHERE
        org_id = $1 AND NOT archived ORDER BY key`, matched in Go.
@@ -286,24 +351,34 @@ Decisions (spec D1–D5):
    - `server.go:194`: after the attestation-types `DELETE`, register `GET
      /api/v1/attestation-types/schemaless`, plain, with no role wrapper.
    - In the same test file, add `TestIntegrationSchemalessReport`:
-     - Seed, on the own tenant: an unknown type with 2 compliant and 1
-       non-compliant attestation over 2 trails; a registered bare type; a
-       jq-only type, which must be absent; `flag.changed` and
-       `code.authorship` rows inserted directly, also absent; and a
-       control requiring the unknown type.
+     - Seed, on the own tenant:
+       - an unknown type with 2 compliant attestations on trail T1, plus 1
+         compliant and 1 non-compliant on trail T2 (mixed: the type already
+         fails there). Expect `attestations` 4, `compliant_attestations` 3,
+         `trail_count` 1, and `trails` = [T1] (F2);
+       - a registered bare type, which is listed with `registered: true`;
+       - a jq-only type, which must be absent;
+       - `flag.changed` and `code.authorship` rows inserted directly, also
+         absent;
+       - a control requiring the unknown type;
+       - typeless rows (`type_name` `""`). They are listed while no `""`
+         type exists. After inserting a `""` type with a jq rule, a second
+         read no longer lists them (F3).
      - Seed 51 compliant trails for one more type, to prove the cap of 50
        and `trail_count` 51.
      - The other tenant's schema-less rows must not appear.
      - Read as a Viewer: 200 with the exact counts, `registered`, the
        controls and the cap.
+   - `cmd/cli/main.go:171` (codex r1 F7): change the help text to
+     `Manage type definitions (create|list|get|update|delete|schemaless)`.
    - `cmd/cli/attestation_types.go`:
      - add `schemaless` to the usage line (`:28`) and to the `switch`
        (`:36-45`), with no flags;
      - in the dispatch (`:62-78`), `case "schemaless": return
        getRequest(config, path+"/schemaless")`.
    - `cmd/cli/attestation_types_test.go`: a case asserting a `GET` of
-     `/api/v1/attestation-types/schemaless`, following the `list` test
-     (`:78`).
+     `/api/v1/attestation-types/schemaless`, added to the table in
+     `TestAttestationTypeCommands` (`:14`).
 
    → verify by `go test -p 1 ./pkg/api/ -run '^TestIntegrationSchemalessReport$' -count=1 -v -timeout 30m`
    and `go test ./cmd/cli -run AttestationType -count=1`.
@@ -317,15 +392,18 @@ Decisions (spec D1–D5):
 
 5. **Docs.**
    - `pkg/api/swagger.go`:
-     - after the `/attestation-types/{id}` entry (from `:1048`), add
+     - after the `/attestation-types/{id}` entry (from `:1051`), add
        `"/attestation-types/schemaless"` with a `get` (tag `Attestation
-       Types`; 200 with an inline object schema of the D2 fields; 401);
-     - next to `/tenant/slack` (`:3512`), add
+       Types`; 200 with an inline object schema of the D2 fields; 401). Its
+       description says the trails and controls are candidates, not a
+       predicted verdict (F2);
+     - next to `/tenant/slack` (`:3515`), add
        `"/tenant/attestation-settings"` with a `get` (200, 401) and a
        `post` (a request body with the boolean; 200, 400, 401, 403),
        following that entry's shape.
-   - `docs/UPGRADING.md`: a new top section above `## Admission webhook`
-     (`:10`), `## Strict attestation schemas`, in short points:
+   - `docs/UPGRADING.md`: a new top section above `## Reserved attestation
+     types` (`:10`, #569's section on this base; codex r1 F7), titled
+     `## Strict attestation schemas`, in short points:
      - With the new tenant setting on, an attestation whose type has no
        JSON Schema and no jq rules is stored non-compliant (error
        `schema_missing`). The setting is off by default, and nothing
@@ -334,9 +412,20 @@ Decisions (spec D1–D5):
        /api/v1/attestation-types/schemaless`. For each listed type,
        register a schema or a jq rule (`.compliant == true` covers the
        CLI's normalized `junit`/`trivy`/`snyk` payloads).
+     - The report lists candidates, not a prediction (F2). Its trails are
+       those where the type is met today. Its controls reference the type,
+       but one that is waived, or already failing or missing for another
+       type, does not change verdict.
      - Turn it on with `POST /api/v1/tenant/attestation-settings
        {"strict_attestation_schemas": true}` (Admin); turn it off the same
        way.
+     - Turn it on only after every ingest replica runs this release (F6).
+       A replica still on the old image ignores the setting.
+     - An ingest already in flight when the setting flips may still record
+       under the old value (F1).
+     - Before rolling back to an older release, clear the setting if it
+       must stay off. Rollback keeps the stored value, and a later
+       roll-forward applies it again (F6).
      - It applies to new attestations only. Existing verdicts stay. A
        trail keeps passing on old evidence until a new attestation of that
        type lands on it.
@@ -357,7 +446,7 @@ Decisions (spec D1–D5):
    `bash scripts/check-docs-web-parity.sh` → exit 0;
    `grep -c '"/attestation-types/schemaless"\|"/tenant/attestation-settings"' pkg/api/swagger.go` → 2;
    `grep -n '^## Strict attestation schemas' docs/UPGRADING.md` → one line,
-   above `## Admission webhook`;
+   above `## Reserved attestation types`;
    `npx --no-install markdownlint-cli2 docs/UPGRADING.md docs/cli-reference.md docs/features.md` → 0 issues.
    Deps: 1, 4 (the final paths)
    Traps:
@@ -400,6 +489,9 @@ Decisions (spec D1–D5):
   verdict. They were recorded under the tenant's chosen policy.
 - To stop new strict verdicts without a revert, an Admin posts
   `{"strict_attestation_schemas": false}`.
+- Clear the setting **before** the revert is deployed if it must stay off
+  later: the row survives the revert, and a roll-forward applies it again
+  (codex r1 F6).
 
 ## Deviations
 
@@ -408,3 +500,12 @@ None yet.
 ## Evidence
 
 ## Review triage
+
+- codex r1: 7 findings
+- codex r1 F1 [blocker] O5 promised a commit boundary, but an in-flight ingest can read the old setting, wait on the trail lock, and commit after the flip => fixed (spec D4 and plan D4: the boundary is the settings read, and the one-request window is documented in UPGRADING.md; coordinating would serialize every ingest of a tenant)
+- codex r1 F2 [blocker] the report listed trails with any compliant row and every referencing control as verdict changes => fixed (plan step 4: trails are those where bool_and(is_compliant) holds per trail and type, as in the gate; controls and the report are documented as candidates in the API and UPGRADING; the test covers a mixed trail)
+- codex r1 F3 [blocker] an empty type_name with an existing `""` type definition was unresolved => fixed (spec D1: no special case, `""` resolves like any name; plan cases 4a and 4b plus the report test cover both states)
+- codex r1 F4 the RLS test could pass on a duplicate key and granted privileges itself => fixed (plan step 1: SQLSTATE 42501 on an insert for a third org with no row; the role gets access only through fides_app; the migration re-run with fides_app present, then has_table_privilege)
+- codex r1 F5 the gate assertion could stay "hold" throughout => fixed (plan case 8: an unwaived strict-probe control is in passed before and after the flip and in failed after a new report; asserts on the control lists, not recommendation)
+- codex r1 F6 UPGRADING omitted rolling-upgrade and rollback effects => fixed (plan step 5 and Rollback: enable after every replica upgrades; clear the setting before rolling back)
+- codex r1 F7 stale branch references, the wrong UPGRADING insertion point, and the CLI help was missing => fixed (plan: rebased base noted, ingest :212-217, swagger :1051 and :3515, the section goes above `## Reserved attestation types`, cmd/cli/main.go:171 added to step 4 and files:)
