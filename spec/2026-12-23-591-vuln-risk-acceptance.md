@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 591
 intent: intent/2026-12-23-591-vuln-risk-acceptance.md
 ---
