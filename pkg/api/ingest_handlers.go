@@ -279,6 +279,13 @@ func (s *Server) handleReportAttestation(w http.ResponseWriter, r *http.Request)
 			}
 			log.Printf("failed to persist vulnerabilities: %v", err)
 		}
+		if err := s.persistFindings(r.Context(), orgID, *artifactSHA, attestation.ID, req.TypeName, attestation.Payload); err != nil {
+			if op.tx != nil {
+				internalError(w, err)
+				return
+			}
+			log.Printf("failed to persist vulnerability findings: %v", err)
+		}
 	}
 
 	bucket := os.Getenv("AWS_S3_BUCKET")
