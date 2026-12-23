@@ -21,7 +21,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           # Pin the patched toolchain for the required govulncheck gate.
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           check-latest: true
 
       # 430 findings when this was first switched on; the sweep that cleared them
@@ -207,7 +207,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           check-latest: true
 
       # Proves the Postgres RLS policies (schema-rls.sql) enforce tenant
