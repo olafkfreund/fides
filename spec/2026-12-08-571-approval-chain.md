@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 issue: 571
 intent: intent/2026-12-08-571-approval-chain.md
 ---
