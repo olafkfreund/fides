@@ -78,7 +78,17 @@ const SwaggerJSON = `{
     },
     "/vex": {
       "post": {
-        "summary": "Record a VEX statement (product may be '', an artifact sha256, or a component purl)",
+        "summary": "Record a VEX statement (product '' or an artifact sha256, optional subcomponent purl)",
+        "responses": {
+          "201": {
+            "description": "Created"
+          }
+        }
+      }
+    },
+    "/vex/openvex": {
+      "post": {
+        "summary": "Import an OpenVEX document (all or nothing, admin)",
         "responses": {
           "201": {
             "description": "Created"

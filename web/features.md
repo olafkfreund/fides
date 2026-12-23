@@ -429,12 +429,19 @@ work (see the TODO in `pkg/cosignverify`).
 Turn point-in-time scan evidence into a live "which running environments ship
 CVE-X?" query. CVE IDs from ingested trivy/snyk/sarif attestations are joined
 through SBOM components and runtime snapshots to the environments running each
-affected artifact. VEX `not_affected` statements suppress a CVE so teams focus on
-*exploitable* exposure.
+affected artifact.
+
+VEX statements suppress a CVE so teams focus on *exploitable* exposure. A
+statement is org-wide or scoped to an artifact (`--product`), and can name one
+component (`--subcomponent`, a purl). By default any `not_affected` statement
+suppresses. With `FIDES_VEX_V2_ENABLED=true` the latest, most specific
+statement decides, `fixed` suppresses too and aliases apply; while it is off,
+the reports preview the difference in `vex_v2_preview`.
 
 ```bash
 fides impact --cve CVE-2021-44228
 fides vex --cve CVE-2021-44228 --status not_affected --justification "class never loaded"
+fides vex import --file vex.json   # OpenVEX document (admin)
 fides impact --backfill   # index scans recorded before CVE extraction shipped (admin, idempotent)
 ```
 

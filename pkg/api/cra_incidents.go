@@ -35,7 +35,7 @@ type craIncident struct {
 }
 
 // handleCRAIncidents produces the EU Cyber Resilience Act 24-hour reporting set:
-// exploitable vulnerabilities (not suppressed by a not_affected VEX statement)
+// exploitable vulnerabilities (not suppressed by VEX)
 // discovered in the window, each with its affected artifacts and the
 // environments currently running them. It is the evidence an operator files for
 // the CRA Art. 14 exploited-vulnerability / severe-incident obligation.
@@ -66,7 +66,7 @@ func (s *Server) handleCRAIncidents(w http.ResponseWriter, r *http.Request) {
 		        ON sa.artifact_sha256 = av.artifact_sha256
 		 WHERE av.org_id = $1
 		   AND av.created_at > now() - make_interval(hours => $2)
-		   AND NOT EXISTS (`+vexSuppressesArtifact+`)
+		   AND NOT EXISTS (`+vexSuppresses()+`)
 		 ORDER BY av.cve_id`, orgID, hours)
 	if err != nil {
 		internalError(w, err)
@@ -133,16 +133,26 @@ func (s *Server) handleCRAIncidents(w http.ResponseWriter, r *http.Request) {
 	if err := s.q(r.Context()).QueryRowContext(r.Context(),
 		`SELECT count(DISTINCT av.cve_id) FROM artifact_vulnerabilities av
 		 WHERE av.org_id = $1 AND av.created_at > now() - make_interval(hours => $2)
-		   AND EXISTS (`+vexSuppressesArtifact+`)`, orgID, hours).Scan(&suppressed); err != nil {
+		   AND EXISTS (`+vexSuppresses()+`)`, orgID, hours).Scan(&suppressed); err != nil {
 		internalError(w, err)
 		return
 	}
 
-	writeJSON(w, map[string]any{
+	out := map[string]any{
 		"window_hours":         hours,
 		"obligation":           "EU Cyber Resilience Act (Regulation (EU) 2024/2847) Art. 14 — report actively exploited vulnerabilities / severe incidents within 24 hours",
 		"reportable":           reportable,
 		"reportable_count":     len(reportable),
 		"vex_suppressed_count": suppressed,
-	})
+	}
+	if !vexV2() {
+		preview, err := s.vexPreview(r.Context(), "av.cve_id",
+			"av.org_id = $1 AND av.created_at > now() - make_interval(hours => $2)", orgID, hours)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		out["vex_v2_preview"] = preview
+	}
+	writeJSON(w, out)
 }

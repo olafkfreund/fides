@@ -316,8 +316,38 @@ again later, delete its row from `schema_migrations`.
 
 ## Deviations
 
+- Step 1: nothing to do; `origin/main` was already an ancestor of the branch.
+- Step 5: the red run returned 405, not 404: the method patterns on `/api/v1`
+  answer an unregistered POST that way.
+- Step 5: warnings and errors name a skipped product by position
+  (`statement N product M`), not by its identifier, to echo no document content.
+- Step 8: `cra_cases.go` gained a `#nosec G202` comment: gosec flags the
+  concatenated `vexSuppresses()` call, which returns package constants only.
+- Step 8: the test containers were named `fides587-pg-w`, DSN host
+  `localhost`.
+
 ## Evidence
+
+- 1: `go build ./... && grep -c 'FROM vex_statements' pkg/api/cra_incidents.go` -> build ok, `0`
+- 2 red: `go test -p 1 -count=1 ./pkg/api/ -run VEXSubcomponentBackfill` -> FAIL, no `*_vex_subcomponent.sql`
+- 2 red: same, `NO FORCE` line replaced by `NULL;` -> FAIL, purl row count = 0, want 1
+- 2: `go test -p 1 -count=1 ./pkg/db/ ./pkg/api/ -run 'Migrat|VEXSubcomponentBackfill' -v` -> ok
+- 3 red: `go test -p 1 -count=1 ./pkg/api/ -run TestIntegrationVEX` with both predicates equal to the v1 rule -> FAIL: `TestIntegrationVEXWinner` (supersession, fixed, component, artifact scope, versionless, other version, tie, alias) and `TestIntegrationVEXSwitchAndReports` (no preview, v2 answers)
+- 3: `go test -p 1 -count=1 ./pkg/api/ -run 'Integration|VEX|Impact|CRA' -v` -> ok (136.8s), no skips
+- 4 red: `go test -p 1 -count=1 ./pkg/api/ -run VEXRecordSubcomponent` on the unchanged handler -> FAIL, 201 without `warnings`
+- 4: `go test -p 1 -count=1 ./pkg/api/ -run 'VEX|Impact|Mutation'` -> ok
+- 5 red: `go test -p 1 -count=1 ./pkg/api/ -run 'OpenVEX|Mutation|Documented|Registered|Swagger'` -> FAIL: 405 on the route, missing swagger path (the unit test alone: `undefined: openVEXDigest`)
+- 5: same command -> ok (157.1s)
+- 6 red: `go test -count=1 ./cmd/cli/` -> FAIL, `vex import` exits with the usage line
+- 6: `go test -count=1 ./cmd/cli/` -> ok
+- 7: `bash scripts/check-docs-web-parity.sh && markdownlint-cli2 <5 docs files>` -> same sections, 0 errors
+- 8: `go build ./...`, `go vet ./...` -> exit 0
+- 8: `go test -p 1 -count=1 -timeout 30m ./...` with the DSN -> exit 0
+- 8: CI integration command (`-run 'Integration|EndToEnd' -v`, `-timeout 30m`) -> exit 0, no skips
+- 8: gosec v2.28.0 -> 1 issue (G202, `cra_cases.go`), then 0 after the `#nosec`
+- 8: golangci-lint v2.12.2 `run ./...` -> 0 issues
 
 ## Review triage
 
 - codex r1: not obtained (quota_exhausted, run 160d6197-371d-4aca-9632-c42402188b9b refused; not retried)
+- codex-diff r1: not obtained (quota_exhausted, run a4d8cdb3-40a7-4f47-b439-f30587a59836 refused)

@@ -54,8 +54,8 @@ func (s *Server) persistVulnerabilities(ctx context.Context, orgID uuid.UUID, ar
 	return nil
 }
 
-// handleRecordVEX stores a VEX statement. A status="not_affected" statement
-// suppresses its CVE from the impact query. Admin-scoped.
+// handleRecordVEX stores a VEX statement; vex.go decides what it suppresses.
+// Admin-scoped.
 func (s *Server) handleRecordVEX(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.requireAdmin(w, r)
 	if !ok {
@@ -64,6 +64,7 @@ func (s *Server) handleRecordVEX(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		CVE           string `json:"cve"`
 		Product       string `json:"product"`
+		Subcomponent  string `json:"subcomponent"`
 		Status        string `json:"status"`
 		Justification string `json:"justification"`
 	}
@@ -83,26 +84,36 @@ func (s *Server) handleRecordVEX(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "status must be one of: not_affected, affected, fixed, under_investigation", http.StatusBadRequest)
 		return
 	}
+	req.Product = strings.TrimSpace(req.Product)
+	req.Subcomponent = strings.TrimSpace(req.Subcomponent)
+	var warnings []string
+	if strings.HasPrefix(req.Product, "pkg:") {
+		if req.Subcomponent != "" {
+			http.Error(w, "product is a purl: send it as subcomponent only", http.StatusBadRequest)
+			return
+		}
+		req.Product, req.Subcomponent = "", req.Product
+		warnings = append(warnings, "product is a purl; stored as subcomponent")
+	}
+	if len(req.CVE) > 64 || len(req.Subcomponent) > 512 {
+		http.Error(w, "cve must be at most 64 bytes and subcomponent at most 512", http.StatusBadRequest)
+		return
+	}
 	id := uuid.New()
 	if _, err := s.q(r.Context()).ExecContext(r.Context(),
-		`INSERT INTO vex_statements (id, org_id, cve_id, product, status, justification, created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		id, p.OrgID, req.CVE, req.Product, req.Status, req.Justification, time.Now()); err != nil {
+		`INSERT INTO vex_statements (id, org_id, cve_id, product, subcomponent, status, justification, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		id, p.OrgID, req.CVE, req.Product, req.Subcomponent, req.Status, req.Justification, time.Now()); err != nil {
 		internalError(w, err)
 		return
 	}
+	out := map[string]any{"id": id, "cve": req.CVE, "status": req.Status}
+	if warnings != nil {
+		out["warnings"] = warnings
+	}
 	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, map[string]any{"id": id, "cve": req.CVE, "status": req.Status})
+	writeJSON(w, out)
 }
-
-// vexSuppressesArtifact uses the artifact_vulnerabilities alias av.
-const vexSuppressesArtifact = `SELECT 1 FROM vex_statements vx
-		     WHERE vx.org_id = av.org_id AND vx.cve_id = av.cve_id
-		       AND vx.status = 'not_affected'
-		       AND (vx.product = '' OR vx.product = av.artifact_sha256
-		         OR EXISTS (SELECT 1 FROM sbom_components sc
-		                    WHERE sc.org_id = av.org_id AND sc.artifact_sha256 = av.artifact_sha256
-		                      AND sc.purl <> '' AND sc.purl = vx.product))`
 
 // latestSnapshotsSQL selects each live (non-archived) environment's newest
 // snapshot for the org in $1. "Running now" = present in this snapshot (#579).
@@ -116,7 +127,7 @@ const latestSnapshotsSQL = `SELECT DISTINCT ON (es.environment_id) es.environmen
 	ORDER BY es.environment_id, es.created_at DESC NULLS LAST, es.id DESC`
 
 // handleImpact answers "which artifacts and running environments are affected by
-// CVE-X?", applying VEX not_affected suppression so the result reflects
+// CVE-X?", applying VEX suppression so the result reflects
 // exploitable exposure rather than raw scanner output.
 // GET /api/v1/impact?cve=CVE-2021-44228
 func (s *Server) handleImpact(w http.ResponseWriter, r *http.Request) {
@@ -131,8 +142,7 @@ func (s *Server) handleImpact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Vulnerable artifacts for this CVE, minus any suppressed by a not_affected
-	// VEX statement (org-wide product='' or scoped to the artifact sha256), joined
+	// Vulnerable artifacts for this CVE, minus any suppressed by VEX, joined
 	// to the environments currently running each artifact.
 	rows, err := s.q(r.Context()).QueryContext(r.Context(),
 		`WITH latest AS (`+latestSnapshotsSQL+`)
@@ -153,7 +163,7 @@ func (s *Server) handleImpact(w http.ResponseWriter, r *http.Request) {
 		            JOIN environments e ON e.id = l.environment_id)
 		        ON sa.artifact_sha256 = av.artifact_sha256
 		 WHERE av.org_id = $1 AND av.cve_id = $2
-		   AND NOT EXISTS (`+vexSuppressesArtifact+`)
+		   AND NOT EXISTS (`+vexSuppresses()+`)
 		 ORDER BY a.name, e.name NULLS LAST`, orgID, cve)
 	if err != nil {
 		internalError(w, err)
@@ -222,18 +232,27 @@ func (s *Server) handleImpact(w http.ResponseWriter, r *http.Request) {
 		`SELECT count(DISTINCT av.artifact_sha256)
 		 FROM artifact_vulnerabilities av
 		 WHERE av.org_id = $1 AND av.cve_id = $2
-		   AND EXISTS (`+vexSuppressesArtifact+`)`, orgID, cve).Scan(&suppressed); err != nil {
+		   AND EXISTS (`+vexSuppresses()+`)`, orgID, cve).Scan(&suppressed); err != nil {
 		internalError(w, err)
 		return
 	}
 
-	writeJSON(w, map[string]any{
+	out := map[string]any{
 		"cve":                     cve,
 		"affected_artifacts":      affected,
 		"affected_artifact_count": len(affected),
 		"deployed_artifact_count": deployed,
 		"vex_suppressed_count":    suppressed,
-	})
+	}
+	if !vexV2() {
+		preview, err := s.vexPreview(r.Context(), "av.artifact_sha256", "av.org_id = $1 AND av.cve_id = $2", orgID, cve)
+		if err != nil {
+			internalError(w, err)
+			return
+		}
+		out["vex_v2_preview"] = preview
+	}
+	writeJSON(w, out)
 }
 
 func derefStr(s *string) string {

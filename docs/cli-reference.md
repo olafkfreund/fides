@@ -153,7 +153,7 @@ they work in a pipeline before anything has been recorded.
 | `fides control enforce --key <key> --env <id>` / `--all-controls --all-environments` | Enforce control(s) — create enabled environment policies requiring their evidence types, raising coverage (idempotent) |
 | `fides control add --key --name [--framework --require t1,t2]` | Add a custom control |
 | `fides report --framework <name> [--format oscal]` | Auditor-ready per-framework report (control-by-control evidence + coverage); `--format oscal` emits a NIST OSCAL 1.x assessment-results JSON document instead (e.g. for FedRAMP 20x submission) |
-| `fides report --cra-incidents [--hours N]` | EU CRA 24h reporting set: exploitable vulnerabilities (VEX `not_affected` excluded) discovered in the window, with affected artifacts + running environments |
+| `fides report --cra-incidents [--hours N]` | EU CRA 24h reporting set: exploitable vulnerabilities (VEX-suppressed excluded) discovered in the window, with affected artifacts + running environments |
 | `fides cra list` / `fides cra get --case <id>` | List or inspect reporting cases and their deadline history |
 | `fides cra create --file <case.json>` | Open an actively exploited vulnerability or severe incident case |
 | `fides cra correct --case <id> --file <correction.json>` | Record new milestone information or correct a deadline trigger |
@@ -186,9 +186,10 @@ retention (`FIDES_EVIDENCE_RETENTION_DAYS` / S3 Object Lock).
 | `fides search artifacts [--sha --commit --name]` | Search artifacts |
 | `fides search attestations [--type --trail --compliant]` | Search attestations |
 | `fides search components [--purl --artifact --name]` | Search SBOM components — "which artifacts contain component X" |
-| `fides impact --cve <CVE-ID>` | Which artifacts + running environments are affected by a CVE (from ingested trivy/snyk/sarif/grype scans), with `not_affected` VEX statements suppressed |
+| `fides impact --cve <CVE-ID>` | Which artifacts + running environments are affected by a CVE (from ingested trivy/snyk/sarif/grype scans), with VEX-suppressed artifacts excluded |
 | `fides impact --backfill` | Re-extract CVEs from existing trivy/snyk/sarif/grype scan attestations into the impact index (admin; idempotent) — for scans recorded before CVE extraction shipped |
-| `fides vex --cve <CVE-ID> --status <not_affected\|affected\|fixed\|under_investigation> [--product <sha256>] [--justification <text>]` | Record a VEX statement; `not_affected` suppresses the CVE from `fides impact` (`--product`: empty = org-wide, an artifact sha256, or a component purl to suppress across every artifact containing it) |
+| `fides vex --cve <CVE-ID> --status <not_affected\|affected\|fixed\|under_investigation> [--product <sha256>] [--subcomponent <purl>] [--justification <text>]` | Record a VEX statement (`--product`: empty = org-wide, or an artifact sha256; `--subcomponent`: a component purl). `not_affected` suppresses the CVE from `fides impact`; with `FIDES_VEX_V2_ENABLED` the latest, most specific statement decides and `fixed` suppresses too |
+| `fides vex import --file <openvex.json>` | Import an OpenVEX document (admin; all or nothing, at most 5 MiB and 10000 statements). Products without a sha256 digest are skipped with a warning |
 | `fides metrics [--days N]` | DORA delivery metrics (deployment frequency, change-failure rate, **lead time**, **MTTR**) |
 | `fides metrics deployment-frequency [--weeks N]` | Weekly deployment frequency per environment |
 | `fides metrics compliance-correlation [--days N]` | Correlate compliance verdicts against delivery outcomes over the window |
