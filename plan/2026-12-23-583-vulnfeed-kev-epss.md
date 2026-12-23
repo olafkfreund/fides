@@ -531,6 +531,8 @@ Decisions (spec D1–D11):
   - **Lock re-check:** under the lock, a stored revision that differs from both the pre-check value and the file's revision now returns `ErrBusy` ("feed changed to another revision during the import"), and nothing is written. Revisions are opaque strings, so the importer backs off rather than guess which is newer; the next tick reads the feed again.
   - **gosec offline:** `go run …gosec@v2.28.0` with `GOPROXY=off` fails on its deprecation lookup. For the no-network rerun, gosec v2.28.0 was built from the module cache with `go build -C <modcache>/github.com/securego/gosec/v2@v2.28.0 ./cmd/gosec` and run with the same flags.
 
+- Merge: migration renumbered 0035 -> 0038 at merge time because another branch merged 0035 first; file renamed and references updated, no SQL change.
+
 ## Evidence
 
 - 1 red: `FIDES_TEST_DB_DSN=… go test -p 1 -count=1 ./pkg/db -run TestVulnFeedGrantsIntegration` → `FAIL: vuln_feeds_integration_test.go:30: want exactly 1 *_vuln_feeds.sql migration, got 0`
