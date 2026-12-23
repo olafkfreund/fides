@@ -38,6 +38,7 @@ var mutationRoutes = []mutationRoute{
 	{"POST /api/v1/trails/{id}/anchor", "trail", `{}`, adminOnly, 400, "no TSA is configured: set FIDES_TSA_URL, or FIDES_TSA_URLS to the endpoints callers may choose between", true},
 	{"POST /api/v1/trails/{id}/approvals", "trail", `{"reason":"fixture review"}`, writerOnly, 201, "trail_approvals", true},
 	{"POST /api/v1/vex", "", `{"cve":"CVE-2024-0001","status":"not_affected","justification":"fixture review"}`, adminOnly, 201, "vex_statements", false},
+	{"POST /api/v1/vex/openvex", "", `{"statements":[{"vulnerability":{"name":"CVE-2024-0001"},"status":"not_affected","products":[{"@id":"x@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}]}`, adminOnly, 201, "vex_statements", false},
 	{"POST /api/v1/vulnerabilities/backfill", "", `{}`, adminOnly, 200, "", false},
 	{"POST /api/v1/environments/{id}/snapshots/reevaluate-change", "env", `{"change_number":"CHG0012345"}`, writerOnly, 200, "", true},
 	{"POST /api/v1/cra/cases", "", `{"kind":"vulnerability","title":"fixture","awareness_at":"2026-01-01T00:00:00Z"}`, writerOnly, 201, "cra_cases", false},

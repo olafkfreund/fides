@@ -7,6 +7,40 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## VEX statements: subcomponent, and a new rule behind a switch
+
+- **Purl products moved.** A migration moves component purls from `product`
+  into the new `subcomponent` field. `POST /api/v1/vex` still accepts a purl
+  as `product`, stores it as `subcomponent` and returns a warning; a purl
+  `product` together with a `subcomponent` is rejected.
+- **The new rule is off by default.** `FIDES_VEX_V2_ENABLED=true` turns it
+  on. While it is off, `impact` and the CRA report answer as before and add
+  `vex_v2_preview: {would_hide, would_show}` (artifacts in `impact`, CVE ids
+  in the CRA report). Read those counts before turning it on.
+- **With the switch on, one statement decides per finding.** Artifact scope
+  beats org-wide, component scope beats whole artifact, then the newest
+  statement wins. So a later `affected` overrides an earlier `not_affected`.
+  `fixed` suppresses too, and a statement on an alias (for example the CVE of
+  a `GHSA-` finding) applies. A statement on one package no longer hides an
+  image where another package carries the same CVE. Findings may reappear or
+  disappear.
+- **OpenVEX import** (`fides vex import --file vex.json`) skips products
+  without a `@sha256:` digest, with a warning. It never widens them to the
+  whole organisation.
+- **Rolling the binary back.** Old code reads an empty `product` as org-wide,
+  and this also applies while old pods run during the rollout. Unsetting the
+  switch needs no SQL. Before running an old binary again, run this as a
+  database owner that bypasses row-level security:
+
+  ```sql
+  BEGIN;
+  UPDATE vex_statements SET status = 'under_investigation'
+    WHERE product <> '' AND subcomponent <> '';  -- old code cannot express these
+  UPDATE vex_statements SET product = subcomponent, subcomponent = ''
+    WHERE product = '' AND subcomponent <> '';
+  COMMIT;
+  ```
+
 ## OSV advisory import
 
 - **Nothing changes until `FIDES_VULN_FEED_ECOSYSTEMS` is set.** The migration

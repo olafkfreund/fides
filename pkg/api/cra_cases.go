@@ -316,11 +316,12 @@ func (c *craTx) addLinks(links []craLink, impact bool) error {
 	if c.CVE == "" {
 		return craError{http.StatusBadRequest, "case CVE is required for impact links"}
 	}
+	// #nosec G202 -- vexSuppresses returns one of two package-built predicates; no input.
 	_, err := c.tx.ExecContext(c.ctx, `INSERT INTO cra_case_links (org_id, case_id, trail_id, artifact_sha256)
 		SELECT $1, $2, t.id, a.sha256 FROM artifact_vulnerabilities av
 		JOIN artifacts a ON a.sha256 = av.artifact_sha256 AND a.org_id = av.org_id
 		JOIN trails t ON t.id = a.trail_id JOIN flows f ON f.id = t.flow_id AND f.org_id = av.org_id
-		WHERE av.org_id = $1 AND av.cve_id = $3 AND NOT EXISTS (`+vexSuppressesArtifact+`)
+		WHERE av.org_id = $1 AND av.cve_id = $3 AND NOT EXISTS (`+vexSuppresses()+`)
 		ON CONFLICT DO NOTHING`, c.p.OrgID, c.ID, c.CVE)
 	return err
 }

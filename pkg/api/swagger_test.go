@@ -18,7 +18,7 @@ func TestSwaggerJSONValid(t *testing.T) {
 		t.Fatal("SwaggerJSON has no paths object")
 	}
 	for _, p := range []string{
-		"/impact", "/vex", "/vulnerabilities/backfill", "/metrics/dora",
+		"/impact", "/vex", "/vex/openvex", "/vulnerabilities/backfill", "/metrics/dora",
 		"/trails/{id}/anchor", "/trails/{id}/verify-chain", "/reports/cra-incidents",
 	} {
 		if _, ok := paths[p]; !ok {
