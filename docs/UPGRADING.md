@@ -27,7 +27,7 @@ that can bite an existing deployment get written down.
   `Recreate`, or scale to zero first
   (`kubectl -n fides scale deployment/fides-server --replicas=0`).
 - **Rollback is not a plain revert.** Run
-  `pkg/db/rollback/0035_trail_approval_chain.down.sql` as the table owner first,
+  `pkg/db/rollback/0039_trail_approval_chain.down.sql` as the table owner first,
   then deploy the reverted code. It discards approval history, so export the
   trails' audit packs before.
 - **New: withdrawal.** `"action": "revoke"`, `fides approve --revoke`, or

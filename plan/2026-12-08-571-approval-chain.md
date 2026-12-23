@@ -681,6 +681,8 @@ design.
   because `0001_init.sql` must stay byte-identical to it.
 - Rollout (lead decision under the owner's 2026-12-23 instruction to use the lead's suggestions): instead of a manual scale-to-zero on sarc-aws, `kubernetes/fides-deploy.yaml` and `charts/fides/templates/deployment.yaml` set `strategy: Recreate` on the server, so old and new pods never overlap. Both files are outside `files:`; UPGRADING updated to match.
 
+- Merge: migration renumbered 0035 -> 0039 at merge time because another branch merged 0035 first; file renamed and references updated, no SQL change.
+
 ## Evidence
 
 - 1: pkg/ledger/approval.go

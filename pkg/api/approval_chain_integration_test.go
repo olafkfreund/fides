@@ -524,7 +524,7 @@ func TestIntegrationApprovalChain(t *testing.T) {
 				mustExec(t, f.pool, `INSERT INTO trail_approvals (org_id, trail_id, approved_by, approver_kind, action, entry_hash, prev_hash, created_at)
 					VALUES ($1, $2, $3, 'session', $4, $6, '', now() - interval '1 hour' + $5::interval)`, org, trail, r.by, r.action, r.at, r.by+"|"+r.action)
 			}
-			down, err := os.ReadFile("../../pkg/db/rollback/0035_trail_approval_chain.down.sql")
+			down, err := os.ReadFile("../../pkg/db/rollback/0039_trail_approval_chain.down.sql")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -561,7 +561,7 @@ func TestIntegrationApprovalChain(t *testing.T) {
 			if count(`SELECT count(*) FROM pg_trigger WHERE tgname = 'trail_approvals_append_only' AND tgrelid = 'trail_approvals'::regclass`) != 0 {
 				t.Fatal("trigger not dropped")
 			}
-			if count(`SELECT count(*) FROM schema_migrations WHERE version = '0035_trail_approval_chain.sql'`) != 0 {
+			if count(`SELECT count(*) FROM schema_migrations WHERE version = '0039_trail_approval_chain.sql'`) != 0 {
 				t.Fatal("0035 still recorded as applied")
 			}
 			// A pre-chain row with no time (created_at was nullable).
@@ -708,7 +708,7 @@ func TestIntegrationApprovalChainUnderRLS(t *testing.T) {
 				}
 			}
 		}
-		down, err := os.ReadFile("../../pkg/db/rollback/0035_trail_approval_chain.down.sql")
+		down, err := os.ReadFile("../../pkg/db/rollback/0039_trail_approval_chain.down.sql")
 		if err != nil {
 			t.Fatal(err)
 		}

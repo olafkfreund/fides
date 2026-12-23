@@ -1,4 +1,4 @@
--- Rollback for migrations/0035_trail_approval_chain.sql (#571). Run as the
+-- Rollback for migrations/0039_trail_approval_chain.sql (#571). Run as the
 -- table owner BEFORE deploying the reverted code: the old upsert needs the
 -- unique constraint restored here. Discards approval history (export audit
 -- packs first) and leaves every surviving row legacy, so a later upgrade
@@ -40,7 +40,7 @@ ALTER TABLE trail_approvals
 ALTER TABLE trail_approvals
     ADD CONSTRAINT trail_approvals_trail_id_approved_by_key UNIQUE (trail_id, approved_by);
 
-DELETE FROM schema_migrations WHERE version = '0035_trail_approval_chain.sql';
+DELETE FROM schema_migrations WHERE version = '0039_trail_approval_chain.sql';
 
 DO $$
 BEGIN
