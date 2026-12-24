@@ -273,7 +273,9 @@ The payload holds `exposure_id`, `environment_id`, `environment` (its name),
 `opened_at` and, on close, `closed_at`. An episode is not closed while its service runs an artifact Fides
 cannot judge (no digest, or neither an SBOM nor findings).
 
-The [Exposure](exposure.md) API, CLI and MCP tools read what runs where.
+The [Exposure](exposure.md) API, CLI and MCP tools read what runs where. An
+admin can accept a vulnerability until a date, or import `.snyk` ignores;
+accepted findings stay listed and are marked `accepted`.
 
 ## 13. Other integration config (CLI)
 

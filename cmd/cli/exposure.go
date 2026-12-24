@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const exposureUsage = "usage: fides exposure [--severity S --kev true|false --fixable true|false --environment UUID --tier T --running true|false --vuln ID]\n" +
+const exposureUsage = "usage: fides exposure [--severity S --kev true|false --fixable true|false --environment UUID --tier T --running true|false --accepted true|false --vuln ID]\n" +
 	"       fides exposure coverage\n" +
 	"       fides exposure package --purl <purl> [--below <version>]"
 
@@ -29,7 +29,7 @@ func runExposure(config CLIConfig, args []string) (string, error) {
 	path, send := "/api/v1/exposure", getList
 	switch sub {
 	case "":
-		names = []string{"severity", "kev", "fixable", "environment", "tier", "running", "vuln"}
+		names = []string{"severity", "kev", "fixable", "environment", "tier", "running", "accepted", "vuln"}
 	case "coverage":
 		path, send = path+"/coverage", getRequest
 	case "package":

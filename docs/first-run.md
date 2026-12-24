@@ -61,7 +61,7 @@ Roles, in short:
 |:--|:--|
 | `Writer` | Pipelines and routine operations. Can record trails, artifacts, attestations, snapshots, and training. Can propose remediation, reevaluate snapshot drift, submit ServiceNow change gates and incidents, and run environment MCP verification. |
 | `Viewer`, `Auditor` | Read-only access, including dashboards, exports, and evidence review. |
-| `Admin` | Required for flow writes (including through AI chat), policies, integrations, and tenant configuration. Also required for control exceptions, service ownership, logical environments and membership, environment registration and tags, allowlists, remediation decisions and application, attestation types, ServiceNow control links, and generic ServiceNow MCP tool calls. Can also perform Writer operations. |
+| `Admin` | Required for flow writes (including through AI chat), policies, integrations, and tenant configuration. Also required for control exceptions and vulnerability risk acceptances (including `.snyk` import), service ownership, logical environments and membership, environment registration and tags, allowlists, remediation decisions and application, attestation types, ServiceNow control links, and generic ServiceNow MCP tool calls. Can also perform Writer operations. |
 
 Authenticated users can use AI chat for reads. Trail approvals require Writer or
 Admin by default. With `FIDES_DELEGATED_APPROVAL_ENABLED=true`, a service account

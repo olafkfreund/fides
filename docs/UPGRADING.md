@@ -7,6 +7,15 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Revoke vulnerability acceptances before downgrading
+
+Migration 0049 lets an exception accept a vulnerability (`vuln_id`). Older
+versions ignore that column and read such a row as a waiver for the control
+keyed `vulnerability`. Before you downgrade, revoke them
+(`UPDATE control_exceptions SET revoked = true WHERE vuln_id <> ''`). During a
+rolling upgrade, old pods read them the same way; this matters only if you have
+a control with that key.
+
 ## Exposure matching (off by default)
 
 `FIDES_EXPOSURE_MATCH_ENABLED=true`, with the vulnerability feeds on, starts a

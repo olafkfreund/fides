@@ -50,6 +50,7 @@ var mutationRoutes = []mutationRoute{
 	{"POST /api/v1/controls/{id}/unarchive", "control", `{}`, adminOnly, 200, "controls", true},
 	{"POST /api/v1/controls/{key}/enforce", "", `{"environment_id":"$env"}`, adminOnly, 201, "environment_policies", true},
 	{"POST /api/v1/exceptions", "", `{"control_key":"fixture","reason":"test waiver","expires_in_days":1}`, adminOnly, 201, "control_exceptions", false},
+	{"POST /api/v1/exceptions/import/snyk", "", `{}`, adminOnly, 400, "approved_by is required", false},
 	{"POST /api/v1/exceptions/{id}/revoke", "exception", `{}`, adminOnly, 200, "control_exceptions", true},
 	{"POST /api/v1/services", "", `{"service":"fixture","tier":2}`, adminOnly, 201, "service_owners", false},
 	{"POST /api/v1/training", "", `{"person":"Fixture User","course":"Fixture Course"}`, writerOnly, 201, "training_records", false},

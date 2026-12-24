@@ -305,10 +305,55 @@ keyed `vulnerability`.
 
 ## Deviations
 
-None yet.
+- Step 4: `go mod tidy` also added `golang.org/x/crypto/openpgp` and rewrote
+  `go.sum`. Both files were restored from HEAD and `go.yaml.in/yaml/v3` was
+  moved to the direct block by hand; `go.sum` is unchanged.
+- Step 4: the import answers 200 (the plan named no status).
+- Step 5: `printUsage` had no `exception` line, so one was added.
+- Step 6: the page had no "Approved by" input, so one was added.
+  `portal/src/lib/api.ts` needed no change.
+- Step 6: the plan's `npm ci` reaches the npm registry or cache, outside the
+  implementer's "Go module downloads only" network rule.
+- Step 7: `.claude/skills/fides/reference/configuration.md` needed no change (no
+  new setting).
+- Step 8: one extra assertion for the audit pack scope was added to
+  `TestIntegrationVulnException` after the full gate run; `go vet`, `./pkg/api/`
+  and golangci-lint were rerun after it.
 
 ## Evidence
+
+- 1 red: `go test ./pkg/api/ -run 'VulnException|ControlException|Exception'` ->
+  FAIL, both controls in `waived`
+- 1: `go test -p 1 -count=1 ./pkg/db/ ./pkg/api/ -run 'Integration'` -> ok
+- 2 red: `go test ./pkg/api/ -run 'TestIntegrationVulnException$'` -> FAIL, wrong
+  `control_key` and scope without `vuln_id` answer 201
+- 2: `go test ./pkg/api/ -run 'VulnException|OpenAPI|Documented|Registered|Exception|Swagger'`
+  -> ok
+- 3 red: `go test ./pkg/api/ -run 'TestIntegrationVulnException$'` (struct fields
+  only) -> FAIL, `accepted` false everywhere
+- 3: `go test ./pkg/api/ -run 'Exposure|VulnException'` -> ok
+- 4 red: `go test ./pkg/api/ -run 'Snyk'` -> build failure without the parser,
+  then `import = 405` before the route
+- 4: `go test ./pkg/api/ -run 'Snyk|MutationRoute|OpenAPI|Registered|Documented|VulnException'`
+  -> ok
+- 5 red: `go test -count=1 ./cmd/...` -> FAIL (`--accepted` unknown; MCP sends no
+  `accepted`)
+- 5: `go test -count=1 ./cmd/...` -> ok
+- 6 red: none, the portal has no test for this page
+- 6: `npm ci` and `npm run build` -> ok
+- 7 red: `grep -c "Accepting risk" docs/exposure.md web/exposure.md` -> 0, 0
+- 7: `bash scripts/check-docs-web-parity.sh` -> ok; `markdownlint-cli2` on the
+  changed `.md` files -> 0 errors
+- 8 red: `go test -p 1 -count=1 ./...` -> FAIL,
+  `TestMutationAuthorizationIntegration` wants the exact `approved_by` message
+- 8: `go build ./...`, `go vet ./...` -> ok
+- 8: `go test -p 1 -count=1 -timeout 30m ./...` -> ok
+- 8: CI integration command (`-run 'Integration|EndToEnd'`, with `./pkg/vulnfeed/`,
+  `-timeout 30m`) -> ok
+- 8: gosec v2.28.0 -> 0 issues; golangci-lint v2.12.2 -> 0 issues
+- 8: container `fides-591-pg` removed
 
 ## Review triage
 
 - codex r1: not obtained (quota_exhausted)
+- codex-diff r1: not obtained (quota_exhausted)
