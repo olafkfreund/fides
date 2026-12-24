@@ -67,11 +67,20 @@ func jsonRequest(config CLIConfig, method, path string, data any) (string, error
 		return "", err
 	}
 
+	return sendRequest(config, method, path, "application/json", body)
+}
+
+// postRaw posts a file's bytes as they are.
+func postRaw(config CLIConfig, path, contentType string, body []byte) (string, error) {
+	return sendRequest(config, http.MethodPost, path, contentType, body)
+}
+
+func sendRequest(config CLIConfig, method, path, contentType string, body []byte) (string, error) {
 	req, err := http.NewRequest(method, config.ServerURL+path, bytes.NewBuffer(body)) // #nosec G704 -- request targets the operator-configured Fides server (FIDES_SERVER_URL)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	if config.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+config.Token)
 	}

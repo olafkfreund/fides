@@ -191,9 +191,12 @@ retention (`FIDES_EVIDENCE_RETENTION_DAYS` / S3 Object Lock).
 | `fides search artifacts [--sha --commit --name]` | Search artifacts |
 | `fides search attestations [--type --trail --compliant]` | Search attestations |
 | `fides search components [--purl --artifact --name]` | Search SBOM components — "which artifacts contain component X" |
-| `fides exposure [--severity --kev --fixable --environment --tier --running --vuln --sla breached]` | Open, unsuppressed findings and where they run or ran (see [Exposure](exposure.md)) |
+| `fides exposure [--severity --kev --fixable --environment --tier --running --accepted --vuln --sla breached]` | Open, unsuppressed findings and where they run or ran (see [Exposure](exposure.md)) |
 | `fides exposure slas` | Remediation SLA days per severity (see [Exposure](exposure.md)) |
 | `fides exposure slas set --critical <d> --high <d> --medium <d> --low <d>` | Replace all four (admin); `0` = no SLA |
+| `fides exception create (--control <key> \| --vuln <id> [--package <purl>] [--env <uuid>]) --reason <r> (--days N \| --expires <RFC3339>) [--approved-by <who>]` | Waive a control, or with `--vuln` accept a vulnerability (`--approved-by` required; see [Exposure](exposure.md)) |
+| `fides exception list` / `fides exception revoke --id <id>` | List or revoke waivers and acceptances |
+| `fides exception import-snyk --file <.snyk> --approved-by <who> [--reason-prefix <text>]` | Import `.snyk` ignores as vulnerability acceptances |
 | `fides exposure coverage` | How much of what runs now Fides can judge |
 | `fides exposure package --purl <purl> [--below <version>]` | Artifacts that contain a package, what runs now and what ever ran |
 | `fides impact --cve <CVE-ID>` | Which artifacts + running environments are affected by a CVE (from ingested trivy/snyk/sarif/grype scans), with VEX-suppressed artifacts excluded |

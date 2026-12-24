@@ -360,6 +360,7 @@ var toolRegistry = []registeredTool{
 			"environment": {Type: "string", Description: "environment UUID"},
 			"tier":        {Type: "string", Description: "production, staging or dev"},
 			"running":     {Type: "string", Description: "'true' or 'false'"},
+			"accepted":    {Type: "string", Description: "'true' or 'false': covered by an active risk acceptance"},
 		}},
 	}},
 	{readOnly, Tool{
@@ -610,7 +611,7 @@ func handleToolCall(reqId interface{}, params ToolCallParams, serverURL string, 
 		}
 
 	case "get_exposure", "get_exposure_coverage", "find_package_exposure":
-		path, fetch, keys := "/api/v1/exposure", makeListRequest, []string{"vuln", "severity", "kev", "fixable", "environment", "tier", "running"}
+		path, fetch, keys := "/api/v1/exposure", makeListRequest, []string{"vuln", "severity", "kev", "fixable", "environment", "tier", "running", "accepted"}
 		switch params.Name {
 		case "get_exposure_coverage":
 			path, fetch, keys = path+"/coverage", makeGetRequest, nil

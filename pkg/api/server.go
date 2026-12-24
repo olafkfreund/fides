@@ -137,6 +137,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/risk-register", s.handleRiskRegister)
 	mux.HandleFunc("GET /api/v1/exceptions", s.handleListExceptions)
 	mux.HandleFunc("POST /api/v1/exceptions", withMutationRole(auth.RoleAdmin, s.handleCreateException))
+	mux.HandleFunc("POST /api/v1/exceptions/import/snyk", withMutationRole(auth.RoleAdmin, s.handleImportSnykIgnores))
 	mux.HandleFunc("POST /api/v1/exceptions/{id}/revoke", withMutationRole(auth.RoleAdmin, s.handleRevokeException))
 	mux.HandleFunc("GET /api/v1/sdlc", s.handleSDLC)
 	mux.HandleFunc("GET /api/v1/audit-pack", s.handleAuditPack)

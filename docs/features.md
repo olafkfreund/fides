@@ -291,7 +291,9 @@ Each transition is also written to the
 [exposure ledger](verifying-a-fides-audit-pack.md#proof-of-exposure), a signed-pack
 exportable trail (`GET /api/v1/exposure/ledger`).
 
-The [Exposure](exposure.md) API, CLI and MCP tools read what runs where.
+The [Exposure](exposure.md) API, CLI and MCP tools read what runs where. An
+admin can accept a vulnerability until a date, or import `.snyk` ignores;
+accepted findings stay listed and are marked `accepted`.
 
 ## 13. Other integration config (CLI)
 

@@ -190,6 +190,7 @@ func printUsage() {
 	fmt.Println("  logical-env      Aggregate physical environments (create|list|add-member|state)")
 	fmt.Println("  metrics          DORA-style delivery metrics (--days N)")
 	fmt.Println("  control          Governance controls + coverage (add|list|coverage|import|enforce|archive|unarchive)")
+	fmt.Println("  exception        Control waivers and vulnerability acceptances (create|list|revoke|import-snyk)")
 	fmt.Println("  flow             Flows (list | trails --flow <id> | artifacts --flow <id>)")
 	fmt.Println("  flag             Record a feature-flag change as governed evidence (flag record --flag-key --env --from --to)")
 	fmt.Println("  model            EU AI Act model provenance (register|attest|inference-log|versions|timeline)")

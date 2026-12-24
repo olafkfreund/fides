@@ -38,6 +38,10 @@ func TestChangeGateHonoursException(t *testing.T) {
 	if _, err := pool.Exec(string(mig)); err != nil {
 		t.Fatalf("migration 0023: %v", err)
 	}
+	mig, _ = os.ReadFile(filepath.Join("..", "..", "pkg", "db", "migrations", "0049_exception_vuln_scope.sql"))
+	if _, err := pool.Exec(string(mig)); err != nil {
+		t.Fatalf("migration 0049: %v", err)
+	}
 
 	org, flow, trail := uuid.New(), uuid.New(), uuid.New()
 	mustExec(t, pool, `INSERT INTO organizations (id,name) VALUES ($1,$2)`, org, "o-"+org.String()[:8])

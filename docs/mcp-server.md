@@ -100,7 +100,7 @@ API enforce access independently.
 | `list_flows` / `list_environments` / `list_policies` | List pipelines, runtime environments, and policies |
 | `check_compliance` | Check recorded control verdicts for an artifact using `artifact_sha256` |
 | `search_artifacts` | Find artifacts by name / SHA prefix / git commit |
-| `get_exposure` | Open vulnerabilities and where they run or ran ([Exposure](exposure.md)) |
+| `get_exposure` | Open vulnerabilities and where they run or ran; `accepted` filters on risk acceptances ([Exposure](exposure.md)) |
 | `get_exposure_coverage` | What Fides can and cannot judge among running artifacts |
 | `find_package_exposure` | Artifacts that contain a package, running now or ever |
 | `search_attestations` | Find attestations by evidence type / compliance status |

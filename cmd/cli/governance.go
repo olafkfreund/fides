@@ -439,8 +439,9 @@ func handleService(config CLIConfig, args []string) {
 	}
 }
 
-// handleException: fides exception <create|list|revoke> — governed, time-boxed
-// control waivers the change-gate honours.
+// handleException: fides exception <create|list|revoke|import-snyk> — governed,
+// time-boxed control waivers the change-gate honours, and with --vuln
+// vulnerability risk acceptances.
 func handleException(config CLIConfig, args []string) {
 	sub := ""
 	if len(args) > 0 {
@@ -453,16 +454,37 @@ func handleException(config CLIConfig, args []string) {
 		reason := cmd.String("reason", "", "justification (required)")
 		days := cmd.Int("days", 0, "expire in N days")
 		expires := cmd.String("expires", "", "explicit expiry, RFC3339 (alternative to --days)")
-		by := cmd.String("approved-by", "", "who approved the waiver")
+		by := cmd.String("approved-by", "", "who approved the waiver (required with --vuln)")
+		vuln := cmd.String("vuln", "", "accept this vulnerability id or alias instead of waiving a control")
+		purl := cmd.String("package", "", "with --vuln: only this package URL, without version")
+		env := cmd.String("env", "", "with --vuln: only this environment UUID")
 		cmd.Parse(args[1:])
-		if *control == "" || *reason == "" || (*days == 0 && *expires == "") {
-			fmt.Println("Usage: fides exception create --control <key> --reason <r> (--days N | --expires <RFC3339>) [--approved-by <who>]")
+		if (*control == "" && *vuln == "") || *reason == "" || (*days == 0 && *expires == "") {
+			fmt.Println("Usage: fides exception create (--control <key> | --vuln <id> [--package <purl>] [--env <uuid>]) --reason <r> (--days N | --expires <RFC3339>) [--approved-by <who>]")
 			os.Exit(1)
 		}
 		post(config, "/api/v1/exceptions", map[string]any{
 			"control_key": *control, "reason": *reason, "approved_by": *by,
 			"expires_in_days": *days, "expires_at": *expires,
+			"vuln_id": *vuln, "package_purl": *purl, "environment_id": *env,
 		}, "Exception recorded")
+	case "import-snyk":
+		cmd := flag.NewFlagSet("exception import-snyk", flag.ExitOnError)
+		file := cmd.String("file", "", "path of the .snyk file")
+		by := cmd.String("approved-by", "", "who approved the ignores")
+		prefix := cmd.String("reason-prefix", "", "text put before each reason")
+		cmd.Parse(args[1:])
+		if *file == "" || *by == "" {
+			fmt.Println("Usage: fides exception import-snyk --file <.snyk> --approved-by <who> [--reason-prefix <text>]")
+			os.Exit(1)
+		}
+		data, err := os.ReadFile(*file) // #nosec G304 -- the operator names the file to import
+		fail(err, "read "+*file)
+		q := neturl.Values{"approved_by": {*by}}
+		setIf(q, "reason_prefix", *prefix)
+		body, err := postRaw(config, "/api/v1/exceptions/import/snyk?"+q.Encode(), "application/yaml", data)
+		fail(err, "import .snyk")
+		fmt.Println(body)
 	case "list":
 		body, err := getList(config, "/api/v1/exceptions")
 		fail(err, "list exceptions")
@@ -477,7 +499,7 @@ func handleException(config CLIConfig, args []string) {
 		}
 		post(config, "/api/v1/exceptions/"+*id+"/revoke", map[string]any{}, "Exception revoked")
 	default:
-		fmt.Println("Usage: fides exception <create|list|revoke> ...")
+		fmt.Println("Usage: fides exception <create|list|revoke|import-snyk> ...")
 		os.Exit(1)
 	}
 }

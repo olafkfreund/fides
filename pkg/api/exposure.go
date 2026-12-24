@@ -26,6 +26,7 @@ type exposureEntry struct {
 	OpenedAt      *time.Time `json:"opened_at"`
 	ClosedAt      *time.Time `json:"closed_at"`
 	Running       bool       `json:"running"`
+	Accepted      bool       `json:"accepted"`
 	// SLA is null when no SLA applies, which is not the same as within SLA.
 	SLA *exposureSLA `json:"sla"`
 }
@@ -56,7 +57,8 @@ type exposureItem struct {
 	KEV             bool              `json:"kev"`
 	FirstSeenAt     time.Time         `json:"first_seen_at"`
 	Exposures       []exposureEntry   `json:"exposures"`
-	Accepted        bool              `json:"accepted"` // always false until #591
+	Accepted        bool              `json:"accepted"`
+	AcceptedBy      []string          `json:"accepted_by"`
 }
 
 type exposureFeed struct {
@@ -136,7 +138,7 @@ func slaDaysSQL(column string) string {
 }
 
 // exposureSQL lists one row per (artifact, package, vulnerability key). $1 is
-// the org, $2..$9 the filters (” when unset). Every environments and artifacts
+// the org, $2..$10 the filters (” when unset). Every environments and artifacts
 // join carries $1: artifacts.sha256 is global and there is no RLS backstop.
 // shortcut: groups all of the org's open findings per page, materialise it if a
 // large tenant is slow.
@@ -176,24 +178,45 @@ func exposureSQL() string {
 		WHERE NOT EXISTS (SELECT 1 FROM ep WHERE ep.artifact_sha256 = f.artifact_sha256
 			AND ep.package_name = f.package_name AND ep.vkey = f.vkey AND ep.environment_id = l.environment_id
 			AND ep.service_name = l.service_name AND ep.closed_at IS NULL)),
-	ex AS (SELECT fe.artifact_sha256, fe.package_name, fe.vkey,
-			jsonb_agg(jsonb_build_object('environment_id', e.id, 'environment', e.name, 'tier', COALESCE(e.tier, ''),
-				'service', fe.service_name, 'opened_at', fe.opened_at, 'closed_at', fe.closed_at,
-				'running', fe.closed_at IS NULL) ORDER BY e.name, fe.service_name, fe.opened_at) AS entries
-		FROM fe JOIN environments e ON e.id = fe.environment_id AND e.org_id = $1
-		GROUP BY fe.artifact_sha256, fe.package_name, fe.vkey),
 	grouped AS (SELECT f.artifact_sha256, f.package_name, f.vkey, max(f.rank) AS rank, min(f.first_seen_at) AS first_seen,
 			max(f.cvss) AS cvss, bool_or(f.fixed_version <> '') AS fixable,
 			bool_or($2 = '' OR f.vuln_id = $2 OR $2 = ANY(f.aliases)) AS vuln_match,
 			bool_or(EXISTS (SELECT 1 FROM kev_entries k WHERE k.cve_id = f.vuln_id OR k.cve_id = ANY(f.aliases))) AS kev,
 			max((SELECT max(s.score) FROM epss_scores s WHERE s.cve_id = f.vuln_id OR s.cve_id = ANY(f.aliases))) AS epss,
+			-- The purls the findings carry, without qualifiers, subpath or version (#591 D5).
+			array_agg(DISTINCT regexp_replace(regexp_replace(replace(f.package_purl, '/@', '/%40'), '[?#].*$', ''), '@[^/@]*$', ''))
+				FILTER (WHERE f.package_purl <> '') AS bases,
 			-- osv first, then by rank: the first non-empty value of each field wins (D5).
 			jsonb_agg(jsonb_build_object('source', f.source, 'severity', f.severity, 'vuln_id', f.vuln_id,
 				'aliases', f.aliases, 'installed', f.installed_version, 'fixed', f.fixed_version, 'purl', f.package_purl)
 				ORDER BY (f.source = 'osv') DESC, f.rank DESC, f.vuln_id, f.source, f.package_purl) AS rows
-		FROM f GROUP BY f.artifact_sha256, f.package_name, f.vkey)
+		FROM f GROUP BY f.artifact_sha256, f.package_name, f.vkey),
+	-- Active vulnerability acceptances (#591) and the items they cover.
+	acc AS (SELECT id, vuln_id, package_purl, environment_id FROM control_exceptions
+		WHERE org_id = $1 AND vuln_id <> '' AND NOT revoked AND expires_at > now()),
+	cover AS (SELECT DISTINCT g.artifact_sha256, g.package_name, g.vkey, a.id, a.environment_id
+		FROM f JOIN acc a ON a.vuln_id = f.vuln_id OR a.vuln_id = ANY(f.aliases)
+		JOIN grouped g ON g.artifact_sha256 = f.artifact_sha256 AND g.package_name = f.package_name AND g.vkey = f.vkey
+		WHERE a.package_purl = '' OR g.bases = ARRAY[a.package_purl::text]),
+	ex AS (SELECT fe.artifact_sha256, fe.package_name, fe.vkey,
+			jsonb_agg(jsonb_build_object('environment_id', e.id, 'environment', e.name, 'tier', COALESCE(e.tier, ''),
+				'service', fe.service_name, 'opened_at', fe.opened_at, 'closed_at', fe.closed_at,
+				'running', fe.closed_at IS NULL, 'accepted', EXISTS (SELECT 1 FROM cover c
+					WHERE c.artifact_sha256 = fe.artifact_sha256 AND c.package_name = fe.package_name AND c.vkey = fe.vkey
+					  AND (c.environment_id IS NULL OR c.environment_id = e.id))) ORDER BY e.name, fe.service_name, fe.opened_at) AS entries
+		FROM fe JOIN environments e ON e.id = fe.environment_id AND e.org_id = $1
+		GROUP BY fe.artifact_sha256, fe.package_name, fe.vkey)
 	SELECT g.artifact_sha256, COALESCE(a.name, ''), g.package_name, g.rank, g.first_seen, g.cvss, g.epss, g.kev,
-		g.rows, g.entries /* page keys */
+		g.rows, g.entries, g.accepted,
+		COALESCE((SELECT jsonb_agg(DISTINCT c.id ORDER BY c.id) FROM cover c WHERE c.artifact_sha256 = g.artifact_sha256
+			AND c.package_name = g.package_name AND c.vkey = g.vkey), '[]'::jsonb) /* page keys */
+	-- An item is accepted when every running entry is; with none running, only by an
+	-- acceptance that names no environment (#591 D7).
+	FROM (SELECT y.*, CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(y.entries) x WHERE x->>'running' = 'true')
+			THEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(y.entries) x
+				WHERE x->>'running' = 'true' AND x->>'accepted' = 'false')
+			ELSE EXISTS (SELECT 1 FROM cover c WHERE c.artifact_sha256 = y.artifact_sha256
+				AND c.package_name = y.package_name AND c.vkey = y.vkey AND c.environment_id IS NULL) END AS accepted
 	FROM (SELECT grouped.*,
 			-- The SLA clock (#589): only an episode in a production environment,
 			-- from the later of opened_at and first_known. Days are 24 h each.
@@ -214,24 +237,28 @@ func exposureSQL() string {
 			grouped.rank::text || to_char(grouped.first_seen AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS sort_key,
 			md5(jsonb_build_array(grouped.artifact_sha256, grouped.package_name, grouped.vkey)::text) AS tie
 		FROM grouped LEFT JOIN ex USING (artifact_sha256, package_name, vkey)
-			LEFT JOIN known k USING (package_name, vkey)) g
+			LEFT JOIN known k USING (package_name, vkey)) y) g
 	LEFT JOIN artifacts a ON a.sha256 = g.artifact_sha256 AND a.org_id = $1
 	WHERE (g.vuln_match
 		AND ($3 = '' OR g.rank = NULLIF($3, '')::int)
 		AND ($4 = '' OR g.kev = (NULLIF($4, '') = 'true'))
 		AND ($5 = '' OR g.fixable = (NULLIF($5, '') = 'true'))
-		AND (($6 = '' AND $7 = '' AND $8 = '' AND $9 = '') OR EXISTS (SELECT 1 FROM jsonb_array_elements(g.entries) x
-			WHERE ($6 = '' OR x->>'environment_id' = $6) AND ($7 = '' OR x->>'tier' = $7)
-			  AND ($8 = '' OR x->>'running' = $8)
-			  AND ($9 = '' OR x->'sla'->>'state' = $9))))`
+		-- accepted and sla apply to the same entry as environment, tier and running
+		-- (#591 D8, #589 D13). With none of those, accepted is the item's and sla any entry's.
+		AND CASE WHEN $6 = '' AND $7 = '' AND $8 = '' THEN ($9 = '' OR g.accepted = ($9 = 'true'))
+				AND ($10 = '' OR EXISTS (SELECT 1 FROM jsonb_array_elements(g.entries) x WHERE x->'sla'->>'state' = $10))
+			ELSE EXISTS (SELECT 1 FROM jsonb_array_elements(g.entries) x
+				WHERE ($6 = '' OR x->>'environment_id' = $6) AND ($7 = '' OR x->>'tier' = $7)
+				  AND ($8 = '' OR x->>'running' = $8) AND ($9 = '' OR x->>'accepted' = $9)
+				  AND ($10 = '' OR x->'sla'->>'state' = $10)) END)`
 }
 
 // exposureFilters validates the query (D6): a bad value is a 400, never a
-// silently wider answer. It returns the arguments $2..$9 of exposureSQL.
+// silently wider answer. It returns the arguments $2..$10 of exposureSQL.
 func exposureFilters(r *http.Request) ([]any, error) {
 	q := r.URL.Query()
 	value := map[string]string{}
-	for _, name := range []string{"vuln", "severity", "kev", "fixable", "environment", "tier", "running", "sla"} {
+	for _, name := range []string{"vuln", "severity", "kev", "fixable", "environment", "tier", "running", "accepted", "sla"} {
 		if len(q[name]) > 1 || (q.Has(name) && q.Get(name) == "") {
 			return nil, fmt.Errorf("%s needs exactly one value", name)
 		}
@@ -246,7 +273,7 @@ func exposureFilters(r *http.Request) ([]any, error) {
 		}
 		value["severity"] = fmt.Sprint(severityRank(s))
 	}
-	for _, name := range []string{"kev", "fixable", "running"} {
+	for _, name := range []string{"kev", "fixable", "running", "accepted"} {
 		if v := value[name]; v != "" && v != "true" && v != "false" {
 			return nil, fmt.Errorf("%s must be true or false", name)
 		}
@@ -265,7 +292,7 @@ func exposureFilters(r *http.Request) ([]any, error) {
 		return nil, errors.New("sla must be breached")
 	}
 	return []any{value["vuln"], value["severity"], value["kev"], value["fixable"],
-		value["environment"], value["tier"], value["running"], value["sla"]}, nil
+		value["environment"], value["tier"], value["running"], value["accepted"], value["sla"]}, nil
 }
 
 // handleExposure lists open, unsuppressed findings and where they run or ran.
@@ -295,13 +322,17 @@ func (s *Server) handleExposure(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var i exposureItem
 		var rank int
-		var sources, entries []byte
+		var sources, entries, acceptedBy []byte
 		if err := rows.Scan(&i.ArtifactSHA256, &i.ArtifactName, &i.PackageName, &rank, &i.FirstSeenAt,
-			&i.CVSS, &i.EPSS, &i.KEV, &sources, &entries); err != nil {
+			&i.CVSS, &i.EPSS, &i.KEV, &sources, &entries, &i.Accepted, &acceptedBy); err != nil {
 			internalError(w, err)
 			return
 		}
 		if err := i.merge(sources); err != nil {
+			internalError(w, err)
+			return
+		}
+		if err := json.Unmarshal(acceptedBy, &i.AcceptedBy); err != nil {
 			internalError(w, err)
 			return
 		}

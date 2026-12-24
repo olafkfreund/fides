@@ -44,17 +44,20 @@ func (s *Server) handleAuditPack(w http.ResponseWriter, r *http.Request) {
 
 	activeExceptions := []map[string]any{}
 	if rows, err := s.q(ctx).QueryContext(ctx,
-		`SELECT control_key, reason, COALESCE(approved_by, ''), expires_at
+		`SELECT control_key, reason, COALESCE(approved_by, ''), expires_at, vuln_id, package_purl, environment_id
 		 FROM control_exceptions WHERE org_id = $1 AND NOT revoked AND expires_at > now()
 		 ORDER BY expires_at`, orgID); err == nil {
 		defer rows.Close()
 		for rows.Next() {
-			var ck, reason, by string
+			var ck, reason, by, vuln, purl string
 			var exp time.Time
-			if rows.Scan(&ck, &reason, &by, &exp) == nil {
-				activeExceptions = append(activeExceptions, map[string]any{
-					"control_key": ck, "reason": reason, "approved_by": by, "expires_at": exp,
-				})
+			var env *string
+			if rows.Scan(&ck, &reason, &by, &exp, &vuln, &purl, &env) == nil {
+				entry := map[string]any{"control_key": ck, "reason": reason, "approved_by": by, "expires_at": exp}
+				if vuln != "" {
+					entry["vuln_id"], entry["package_purl"], entry["environment_id"] = vuln, purl, env
+				}
+				activeExceptions = append(activeExceptions, entry)
 			}
 		}
 		// An auditor's pack that quietly lost rows is worse than one that

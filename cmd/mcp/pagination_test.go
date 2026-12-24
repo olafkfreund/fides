@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,30 @@ func TestMCPListFollowsFilteredPagesWithAuth(t *testing.T) {
 	body, err := makeListRequest(server.URL + "/api/v1/search/artifacts?name=foo+bar")
 	if err != nil || string(body) != `[{"id":1},{"id":2}]` {
 		t.Fatalf("makeListRequest = %s, %v", body, err)
+	}
+}
+
+func TestMCPExposureAcceptedFilter(t *testing.T) {
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Path + "?" + r.URL.RawQuery
+		_, _ = io.WriteString(w, "[]")
+	}))
+	defer server.Close()
+
+	args := json.RawMessage(`{"accepted":"false"}`)
+	handleToolCall(1, ToolCallParams{Name: "get_exposure", Arguments: &args}, server.URL, true)
+	if got != "/api/v1/exposure?accepted=false" {
+		t.Errorf("request = %q", got)
+	}
+	found := false
+	for _, tool := range toolRegistry {
+		if tool.tool.Name == "get_exposure" {
+			_, found = tool.tool.InputSchema.Properties["accepted"]
+		}
+	}
+	if !found {
+		t.Error("get_exposure does not declare accepted")
 	}
 }
 

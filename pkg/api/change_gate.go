@@ -112,7 +112,7 @@ func (s *Server) computeChangeGate(ctx context.Context, orgID, trailID uuid.UUID
 	waivers := map[string]map[string]any{}
 	if xrows, xerr := s.q(ctx).QueryContext(ctx,
 		`SELECT control_key, reason, COALESCE(approved_by, ''), expires_at FROM control_exceptions
-		 WHERE org_id = $1 AND NOT revoked AND expires_at > now()`, orgID); xerr == nil {
+		 WHERE org_id = $1 AND NOT revoked AND expires_at > now() AND vuln_id = ''`, orgID); xerr == nil {
 		defer xrows.Close()
 		for xrows.Next() {
 			var key, reason, approvedBy string

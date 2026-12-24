@@ -154,6 +154,15 @@ const SwaggerJSON = `{
             "description": "Only items with an entry past its due date. Each entry carries sla (days, published_at, first_known, clock_start, due_at, state), null when no SLA applies"
           },
           {
+            "name": "accepted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Covered by an active vulnerability acceptance. With environment, tier or running it holds on the same exposure entry, alone on the item"
+          },
+          {
             "$ref": "#/components/parameters/PageLimit"
           },
           {
@@ -2389,7 +2398,7 @@ const SwaggerJSON = `{
           "Exceptions"
         ],
         "summary": "List Exceptions",
-        "description": "Registered endpoint. Request and response schemas are not yet described here \u2014 see docs/cli-reference.md for the shapes this endpoint accepts.",
+        "description": "Lists control waivers and vulnerability acceptances, newest first. Rows carry id, control_key, reason, approved_by, created_at, expires_at, revoked, active, vuln_id, package_purl, environment_id and environment_name; the last four are null for a control waiver.",
         "responses": {
           "200": {
             "$ref": "#/components/responses/CollectionPage"
@@ -2415,10 +2424,86 @@ const SwaggerJSON = `{
           "Exceptions"
         ],
         "summary": "Create Exception",
-        "description": "Registered endpoint. Request and response schemas are not yet described here \u2014 see docs/cli-reference.md for the shapes this endpoint accepts.",
+        "description": "Records a time-boxed control waiver, or with vuln_id a vulnerability risk acceptance, which marks exposure findings as accepted and waives no control. An expiry is required.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["reason"],
+                "properties": {
+                  "control_key": {"type": "string", "description": "Required without vuln_id. With vuln_id it must be empty or vulnerability."},
+                  "reason": {"type": "string"},
+                  "approved_by": {"type": "string", "description": "Required with vuln_id."},
+                  "expires_at": {"type": "string", "format": "date-time"},
+                  "expires_in_days": {"type": "integer"},
+                  "vuln_id": {"type": "string", "maxLength": 128, "description": "Vulnerability id or alias to accept, case-sensitive."},
+                  "package_purl": {"type": "string", "maxLength": 512, "description": "Package URL without version, qualifiers or subpath. Needs vuln_id."},
+                  "environment_id": {"type": "string", "format": "uuid", "description": "An environment of the organisation. Needs vuln_id."}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created; echoes the stored fields, with vuln_id, package_purl and environment_id null when unset"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient role"
+          }
+        }
+      }
+    },
+    "/exceptions/import/snyk": {
+      "post": {
+        "tags": [
+          "Exceptions"
+        ],
+        "summary": "Import .snyk ignores",
+        "description": "Records each ignore of a .snyk file as a vulnerability acceptance for any package and environment, in one transaction. Ignores without a future expiry or a reason are skipped, as are entries already imported.",
+        "parameters": [
+          {
+            "name": "approved_by",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason_prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/yaml": {
+              "schema": {
+                "type": "string",
+                "maxLength": 1048576
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Success"
+            "description": "imported count, skipped entries with a reason, and warnings"
+          },
+          "400": {
+            "description": "Invalid request"
           },
           "401": {
             "description": "Authentication required"

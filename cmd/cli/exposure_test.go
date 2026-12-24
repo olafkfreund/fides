@@ -25,6 +25,7 @@ func TestExposureCommands(t *testing.T) {
 		{nil, "/api/v1/exposure?"},
 		{[]string{"--severity", "critical", "--kev", "true", "--fixable", "false", "--environment", "e1", "--tier", "production", "--running", "true", "--vuln", "CVE-1"},
 			"/api/v1/exposure?environment=e1&fixable=false&kev=true&running=true&severity=critical&tier=production&vuln=CVE-1"},
+		{[]string{"--accepted", "false"}, "/api/v1/exposure?accepted=false"},
 		{[]string{"coverage"}, "/api/v1/exposure/coverage?"},
 		{[]string{"package", "--purl", "pkg:npm/@scope/a", "--below", "1.2.3"}, "/api/v1/exposure/packages?below=1.2.3&purl=pkg%3Anpm%2F%40scope%2Fa"},
 	} {

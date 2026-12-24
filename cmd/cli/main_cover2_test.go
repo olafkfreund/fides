@@ -210,6 +210,28 @@ func TestHandleExceptionCreateListRevoke(t *testing.T) {
 	}
 }
 
+func TestHandleExceptionVulnAndImportSnyk(t *testing.T) {
+	srv, got := recordingServer(t, `{"id":"exc-1"}`)
+	handleException(cfg(srv), []string{"create", "--vuln", "CVE-1", "--package", "pkg:npm/a", "--env", "e1",
+		"--reason", "r", "--days", "7", "--approved-by", "ciso"})
+	if got.body["vuln_id"] != "CVE-1" || got.body["package_purl"] != "pkg:npm/a" || got.body["environment_id"] != "e1" ||
+		got.body["control_key"] != "" {
+		t.Errorf("create body = %+v", got.body)
+	}
+
+	file := filepath.Join(t.TempDir(), ".snyk")
+	const raw = "version: v1\nignore: {}\n"
+	if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv2, got2 := recordingServer(t, `{"imported":0}`)
+	handleException(cfg(srv2), []string{"import-snyk", "--file", file, "--approved-by", "a b&c", "--reason-prefix", "SEC-1"})
+	if got2.method != "POST" || got2.path != "/api/v1/exceptions/import/snyk" ||
+		got2.query != "approved_by=a+b%26c&reason_prefix=SEC-1" || got2.raw != raw {
+		t.Errorf("import = %s %s?%s %q", got2.method, got2.path, got2.query, got2.raw)
+	}
+}
+
 func TestHandleEnvCreateAndList(t *testing.T) {
 	srv, got := recordingServer(t, `{"id":"env-1"}`)
 	handleEnvCreate(cfg(srv), []string{"--name", "prod", "--type", "k8s", "--description", "production"})

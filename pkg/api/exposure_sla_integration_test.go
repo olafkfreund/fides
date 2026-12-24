@@ -273,4 +273,24 @@ func TestExposureSLAFilterIntegration(t *testing.T) {
 	if !slices.Equal(seen, []string{"b", "c", "two"}) {
 		t.Errorf("paged = %q", seen)
 	}
+
+	// With acceptances (#591): "b" everywhere, "two" only where it is not breached.
+	a.accept(org, map[string]any{"vuln_id": a.cve + "-b"})
+	a.accept(org, map[string]any{"vuln_id": a.cve + "-two", "environment_id": second})
+	b := byPackage(a.list(org, ""))["b"]
+	if len(b.Exposures) != 1 || !b.Accepted || !b.Exposures[0].Accepted ||
+		b.Exposures[0].SLA == nil || b.Exposures[0].SLA.State != "breached" {
+		t.Errorf("accepted and breached = %+v", b)
+	}
+	for query, want := range map[string][]string{
+		"sla=breached&accepted=true":                  {"b"},
+		"sla=breached&accepted=false":                 {"c", "two"},
+		"sla=breached&accepted=true&tier=production":  {"b"},
+		"sla=breached&accepted=false&tier=production": {"c", "two"},
+		"accepted=true&tier=production":               {"b", "two"},
+	} {
+		if got := packageNames(a.list(org, query)); !slices.Equal(got, want) {
+			t.Errorf("%s = %q, want %q", query, got, want)
+		}
+	}
 }
