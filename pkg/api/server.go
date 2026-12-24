@@ -88,6 +88,7 @@ func (s *Server) Routes() http.Handler {
 	// Anchor a trail's chain head to an external RFC3161 timestamp authority (#297).
 	mux.HandleFunc("POST /api/v1/trails/{id}/anchor", s.handleCreateTrailAnchor)
 	mux.HandleFunc("GET /api/v1/trails/{id}/change-gate", s.handleChangeGate)
+	mux.HandleFunc("GET /api/v1/exposure/ledger", s.handleExposureLedger)
 	mux.HandleFunc("GET /api/v1/trails/{id}/approvals", s.handleListApprovals)
 	mux.HandleFunc("POST /api/v1/trails/{id}/approvals", s.handleRecordApproval)
 	mux.HandleFunc("GET /api/v1/trails/{id}/audit-package", s.handleTrailAuditPackage)
@@ -154,6 +155,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/cra/cases/{id}", s.craRoute(auth.RoleWriter, true, patchCRACase))
 	mux.HandleFunc("POST /api/v1/cra/cases/{id}/exports", s.craRoute(auth.RoleWriter, true, exportCRACase))
 	mux.HandleFunc("POST /api/v1/cra/cases/{id}/submissions", s.craRoute(auth.RoleWriter, true, s.submitCRACase))
+	mux.HandleFunc("GET /api/v1/cra/candidates", s.craRoute("", false, s.listCRACandidates))
+	mux.HandleFunc("POST /api/v1/cra/candidates/{id}/dismiss", s.craRoute(auth.RoleAdmin, false, dismissCRACandidate))
+	mux.HandleFunc("POST /api/v1/cra/candidates/{id}/confirm", s.craRoute(auth.RoleAdmin, false, confirmCRACandidate))
 
 	// Slack notification settings
 	mux.HandleFunc("GET /api/v1/tenant/slack", s.handleGetSlack)
@@ -710,6 +714,15 @@ func (s *Server) handleCreateTrail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.requireFlowInOrg(w, r, flowID) {
+		return
+	}
+	var flowName string
+	if err := s.q(r.Context()).QueryRowContext(r.Context(), `SELECT name FROM flows WHERE id = $1`, flowID).Scan(&flowName); err != nil {
+		internalError(w, err)
+		return
+	}
+	if flowName == exposureFlowName {
+		http.Error(w, "the exposure ledger is written by the server only", http.StatusForbidden)
 		return
 	}
 

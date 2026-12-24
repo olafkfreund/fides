@@ -80,6 +80,7 @@ DECLARE
     'training_records',
     'vex_statements',
     'exposure_state',
+    'cra_candidates',
     'remediation_slas'
   ];
   -- NOTE: integration_events is deliberately NOT in this list. It is a system

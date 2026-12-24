@@ -118,8 +118,9 @@ func insertAttestation(ctx context.Context, tx *sql.Tx, att *models.Attestation,
 	}
 
 	// Every producer writes through here, so every attestation refreshes the
-	// fides/gate status, atomically with the row (#574).
-	if os.Getenv("FIDES_EVENTS_ENABLED") == "true" {
+	// fides/gate status, atomically with the row (#574). Not the exposure ledger:
+	// its trail has no commit and each transition already has its own event (#592).
+	if os.Getenv("FIDES_EVENTS_ENABLED") == "true" && att.TypeName != VulnExposureAttestationType {
 		var org uuid.UUID
 		if ingestOrg != nil {
 			org = *ingestOrg

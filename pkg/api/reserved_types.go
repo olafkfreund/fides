@@ -14,6 +14,7 @@ const (
 	ServiceNowChangeAttestationType = "servicenow-change"
 	BranchProtectionAttestationType = "branch-protection"
 	CRASubmissionAttestationType    = "cra.submission"
+	VulnExposureAttestationType     = "vuln-exposure" // the exposure ledger (#592)
 )
 
 // reservedAttestationTypes are written only by the server's own paths; the
@@ -25,6 +26,7 @@ var reservedAttestationTypes = map[string]bool{
 	ServiceNowChangeAttestationType:    true,
 	BranchProtectionAttestationType:    true,
 	CRASubmissionAttestationType:       true,
+	VulnExposureAttestationType:        true,
 }
 
 func isReservedAttestationType(t string) bool { return reservedAttestationTypes[t] }

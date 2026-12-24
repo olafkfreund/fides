@@ -259,6 +259,9 @@ func newMutationRouteFixture(t *testing.T, route mutationRoute) (*routeAuthFixtu
 	f := newRouteAuthFixture(t)
 	ids := f.own
 	switch route.pattern {
+	case "POST /api/v1/cra/candidates/{id}/dismiss", "POST /api/v1/cra/candidates/{id}/confirm":
+		ids["craCandidate"] = uuid.NewString()
+		mustExec(t, f.pool, `INSERT INTO cra_candidates (id,org_id,vuln_id) VALUES ($1,$2,'CVE-2026-0001')`, ids["craCandidate"], ids["org"])
 	case "PATCH /api/v1/cra/cases/{id}", "POST /api/v1/cra/cases/{id}/exports", "POST /api/v1/cra/cases/{id}/submissions":
 		ids["craCase"], ids["craExport"] = uuid.NewString(), uuid.NewString()
 		mustExec(t, f.pool, `INSERT INTO cra_cases (id,org_id,kind,title,awareness_at,created_at,created_by)

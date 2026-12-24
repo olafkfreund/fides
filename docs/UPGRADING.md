@@ -7,6 +7,53 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## Exposure events now reach Slack and ServiceNow
+
+With `FIDES_EXPOSURE_MATCH_ENABLED=true` and `FIDES_EVENTS_ENABLED=true`, a
+tenant's configured Slack channel receives the exposure events, and ServiceNow
+receives `exposure.kev_listed`. See [exposure notifications](exposure.md).
+
+- **The first run reaches them too.** Slack gets one message for each current
+  exposure and rate-limits incoming webhooks. A delivery that fails 8 times is
+  dead-lettered.
+- **ServiceNow alerts are not closed automatically.** `exposure.closed` is not
+  sent to ServiceNow.
+
+## CRA triage candidates (off by default)
+
+`FIDES_CRA_CANDIDATES_ENABLED=true` makes the exposure matching job record a
+candidate for each CISA KEV vulnerability open in production. Nothing changes
+until you set it, and no CRA case or deadline is created without an Admin
+confirming.
+
+- **It needs exposure matching.** Without `FIDES_EXPOSURE_MATCH_ENABLED=true`
+  and the feeds on, the server logs a warning and records nothing.
+- **Set environment tiers first.** Only tier `production` counts; an
+  environment with no tier never produces a candidate.
+- **The first run is a burst.** It records a candidate, and queues one
+  `cra.candidate.opened`, for every current KEV exposure in production.
+- **Slack and unfiltered webhooks receive the events**
+  (`cra.candidate.opened`, `cra.candidate.new_exposure`).
+
+## The exposure ledger trail
+
+With exposure matching on, every transition is also recorded on a new
+server-owned flow, `fides-exposure`. See
+[Proof of exposure](verifying-a-fides-audit-pack.md#proof-of-exposure).
+
+- **The flow is read-only for clients.** Posting an attestation to one of its
+  trails, or creating a trail in it, returns `403`, whether matching is on or
+  off.
+- **An existing flow of that name is adopted** and becomes read-only too. Check
+  before you upgrade, and rename it if it is yours:
+
+  ```sql
+  SELECT org_id, id FROM flows WHERE name = 'fides-exposure';
+  ```
+
+- **A ledger write failure stops that tenant's matching run**, so no state is
+  kept without its record.
+
 ## Exposure matching (off by default)
 
 `FIDES_EXPOSURE_MATCH_ENABLED=true`, with the vulnerability feeds on, starts a
@@ -275,7 +322,7 @@ it on.
 
 ## Reserved attestation types
 
-`POST /api/v1/attestations` now refuses five attestation types with
+`POST /api/v1/attestations` now refuses six attestation types with
 `403 Forbidden`, for every caller, Admin included (#569). Only the server
 writes them, from data it checks itself. Before this, a Writer key could
 post them with any payload, and gates and audit packs counted them as
@@ -289,6 +336,7 @@ change gate.
 | `branch-protection` | `POST /api/v1/verify-branch-protection` (`fides attest branch-protection`) |
 | `servicenow-change` | Recorded by the ServiceNow change integration |
 | `cra.submission` | Recorded when a CRA filing is submitted |
+| `vuln-exposure` | Written by the exposure matching job (#592) |
 
 A report with an empty `type_name` whose `name` is one of these types is
 refused too, because the ServiceNow GRC sink matches controls on the name
@@ -302,7 +350,7 @@ came through the ingest API rather than from the server, run:
 ```sql
 SELECT id, trail_id, type_name, created_at
 FROM attestations
-WHERE type_name IN ('segregation-of-duties','flag.changed','servicenow-change','branch-protection','cra.submission')
+WHERE type_name IN ('segregation-of-duties','flag.changed','servicenow-change','branch-protection','cra.submission','vuln-exposure')
   AND evidence_inputs IS NOT NULL
   AND jsonb_typeof(evidence_inputs->'signed_by') = 'string';
 ```

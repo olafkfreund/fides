@@ -38,7 +38,7 @@ func (s *Server) handleDoraMetrics(w http.ResponseWriter, r *http.Request) {
 	if err := s.q(r.Context()).QueryRowContext(r.Context(),
 		`SELECT count(*) FILTER (WHERE at.is_compliant), count(*)
 		 FROM attestations at JOIN trails tr ON tr.id = at.trail_id JOIN flows f ON f.id = tr.flow_id
-		 WHERE f.org_id = $1 AND at.created_at > now() - make_interval(days => $2)`, orgID, days).Scan(&compliant, &total); err != nil {
+		 WHERE f.org_id = $1 AND at.type_name <> 'vuln-exposure' AND at.created_at > now() - make_interval(days => $2)`, orgID, days).Scan(&compliant, &total); err != nil {
 		internalError(w, err)
 		return
 	}
