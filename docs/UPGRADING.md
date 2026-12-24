@@ -7,6 +7,22 @@ are not listed here; the release notes cover those.
 Fides is `v0.x`. Anything may change, and this document is where the changes
 that can bite an existing deployment get written down.
 
+## CRA triage candidates (off by default)
+
+`FIDES_CRA_CANDIDATES_ENABLED=true` makes the exposure matching job record a
+candidate for each CISA KEV vulnerability open in production. Nothing changes
+until you set it, and no CRA case or deadline is created without an Admin
+confirming.
+
+- **It needs exposure matching.** Without `FIDES_EXPOSURE_MATCH_ENABLED=true`
+  and the feeds on, the server logs a warning and records nothing.
+- **Set environment tiers first.** Only tier `production` counts; an
+  environment with no tier never produces a candidate.
+- **The first run is a burst.** It records a candidate, and queues one
+  `cra.candidate.opened`, for every current KEV exposure in production.
+- **Slack and unfiltered webhooks receive the events**
+  (`cra.candidate.opened`, `cra.candidate.new_exposure`).
+
 ## The exposure ledger trail
 
 With exposure matching on, every transition is also recorded on a new

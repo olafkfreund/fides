@@ -229,6 +229,17 @@ fides approve --trail <id> [--reason <r>] [--role approver|deployer] # record a 
   `branch-protection`, `cra.submission`) cannot be posted with `fides attest`;
   the API rejects them with 403 (#569).
 
+### `fides cra candidates` — CRA triage candidates
+
+A candidate is a KEV exposure in production, not a CRA case: no clock runs until
+an Admin confirms it.
+
+```bash
+fides cra candidates [--status open|dismissed|confirmed]
+fides cra candidates confirm --id <id> --awareness <RFC3339> --title <title>   # Admin; no default awareness time
+fides cra candidates dismiss --id <id> --reason <text>                         # Admin
+```
+
 ---
 
 ## Search & metrics

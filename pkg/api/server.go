@@ -153,6 +153,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/cra/cases/{id}", s.craRoute(auth.RoleWriter, true, patchCRACase))
 	mux.HandleFunc("POST /api/v1/cra/cases/{id}/exports", s.craRoute(auth.RoleWriter, true, exportCRACase))
 	mux.HandleFunc("POST /api/v1/cra/cases/{id}/submissions", s.craRoute(auth.RoleWriter, true, s.submitCRACase))
+	mux.HandleFunc("GET /api/v1/cra/candidates", s.craRoute("", false, s.listCRACandidates))
+	mux.HandleFunc("POST /api/v1/cra/candidates/{id}/dismiss", s.craRoute(auth.RoleAdmin, false, dismissCRACandidate))
+	mux.HandleFunc("POST /api/v1/cra/candidates/{id}/confirm", s.craRoute(auth.RoleAdmin, false, confirmCRACandidate))
 
 	// Slack notification settings
 	mux.HandleFunc("GET /api/v1/tenant/slack", s.handleGetSlack)
