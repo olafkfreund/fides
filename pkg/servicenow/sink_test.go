@@ -131,3 +131,81 @@ func TestITOMCRADeadlineUsesStableKeyAndMinimalFields(t *testing.T) {
 		}
 	}
 }
+
+type failLoader struct{ t *testing.T }
+
+func (f failLoader) ServiceNowConfig(context.Context, uuid.UUID) (Config, bool, error) {
+	f.t.Error("config loaded for an event type that is not routed to ServiceNow")
+	return Config{}, false, nil
+}
+
+func TestITOMSinkExposureRouting(t *testing.T) {
+	var raw []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	sink := NewITOMSink(fakeLoader{
+		cfg:     Config{InstanceURL: srv.URL, AuthType: AuthBasic, ClientID: "u", Secret: "p"},
+		enabled: true,
+	})
+	sink.newClient = func(cfg Config) (*Client, error) {
+		return testClient(cfg.InstanceURL, cfg.AuthType, srv.Client()), nil
+	}
+
+	id := uuid.New()
+	exposure, _ := json.Marshal(events.Exposure{
+		ExposureID: id, EnvironmentName: "prod", ServiceName: "api",
+		VulnID: "CVE-1", PackageName: "SECRET-PKG", KEV: true,
+	})
+	candidate, _ := json.Marshal(events.CRACandidate{
+		CandidateID: id, VulnID: "CVE-1",
+		Exposures: []events.CRAExposure{{ExposureID: uuid.New(), Environment: "prod", Service: "api"}},
+	})
+	for _, c := range []struct {
+		typ     string
+		payload []byte
+		want    Event
+	}{
+		{events.ExposureKEVListed, exposure, Event{
+			EventClass: "ActivelyExploitedExposure", Node: "prod", Resource: "api",
+			Description: "Actively exploited: CVE-1 in prod/api. Fix now",
+		}},
+		{events.CRACandidateOpened, candidate, Event{
+			EventClass: "CRATriageCandidate", Node: id.String(),
+			Description: "CRA triage needed: CVE-1 (KEV) in production. Confirm or dismiss within 24h of awareness",
+		}},
+	} {
+		raw = nil
+		if err := sink.Deliver(context.Background(), events.Event{OrgID: uuid.New(), Type: c.typ, Payload: c.payload}); err != nil {
+			t.Fatalf("%s: Deliver: %v", c.typ, err)
+		}
+		if strings.Contains(string(raw), "SECRET-PKG") || strings.Contains(string(raw), `\"package\"`) {
+			t.Errorf("%s: package leaked: %s", c.typ, raw)
+		}
+		var body struct{ Records []Event }
+		if err := json.Unmarshal(raw, &body); err != nil || len(body.Records) != 1 {
+			t.Errorf("%s: want one record, got %q", c.typ, raw)
+			continue
+		}
+		got := body.Records[0]
+		if !strings.Contains(got.AdditionalInfo, "CVE-1") || !strings.Contains(got.AdditionalInfo, id.String()) {
+			t.Errorf("%s: additional_info = %q", c.typ, got.AdditionalInfo)
+		}
+		c.want.Source, c.want.MetricName, c.want.Severity = "Fides-Compliance", "CVE-1", "2"
+		c.want.MessageKey = messageKey(c.typ, id.String(), "CVE-1")
+		c.want.AdditionalInfo = got.AdditionalInfo
+		if got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.typ, got, c.want)
+		}
+	}
+
+	quiet := NewITOMSink(failLoader{t})
+	for _, typ := range []string{events.ExposureOpened, events.ExposureClosed} {
+		if err := quiet.Deliver(context.Background(), events.Event{OrgID: uuid.New(), Type: typ, Payload: exposure}); err != nil {
+			t.Errorf("%s: %v", typ, err)
+		}
+	}
+}

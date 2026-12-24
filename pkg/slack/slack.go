@@ -68,6 +68,9 @@ func (s *Sink) Deliver(ctx context.Context, ev events.Event) error {
 	return nil
 }
 
+// mrkdwn neutralises text from snapshot reporters: no <!channel>, links or extra lines.
+var mrkdwn = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\r\n", " ", "\n", " ", "\r", " ")
+
 func formatMessage(ev events.Event) string {
 	switch ev.Type {
 	case events.CRADeadlineDueSoon, events.CRADeadlineOverdue:
@@ -81,17 +84,33 @@ func formatMessage(ev events.Event) string {
 		}
 		return fmt.Sprintf("*Fides: CRA %s %s* for case `%s` (deadline %s).",
 			deadline.Stage, status, deadline.CaseID, deadline.DueAt.UTC().Format(time.RFC3339))
+	case events.ExposureOpened, events.ExposureKEVListed, events.ExposureClosed:
+		// The package name is deliberately never sent to Slack.
+		var x events.Exposure
+		if err := json.Unmarshal(ev.Payload, &x); err != nil {
+			return "*Fides: exposure* (details unreadable)"
+		}
+		vuln := mrkdwn.Replace(x.VulnID)
+		where := mrkdwn.Replace(x.EnvironmentName) + "/" + mrkdwn.Replace(x.ServiceName)
+		switch ev.Type {
+		case events.ExposureKEVListed:
+			return fmt.Sprintf(":rotating_light: Actively exploited: %s in %s. Fix now", vuln, where)
+		case events.ExposureClosed:
+			return fmt.Sprintf(":white_check_mark: %s no longer running in %s", vuln, where)
+		}
+		return fmt.Sprintf(":warning: %s now running in %s", vuln, where)
 	case events.CRACandidateOpened, events.CRACandidateNewExposure:
 		var c events.CRACandidate
 		if err := json.Unmarshal(ev.Payload, &c); err != nil {
 			return "*Fides: CRA triage candidate* (details unreadable)"
 		}
+		vuln, id := mrkdwn.Replace(c.VulnID), mrkdwn.Replace(c.CandidateID.String())
 		if ev.Type == events.CRACandidateNewExposure {
 			return fmt.Sprintf("*Fides: %d new production exposure(s)* for the already decided CRA candidate `%s` (%s).",
-				len(c.Exposures), c.CandidateID, c.VulnID)
+				len(c.Exposures), id, vuln)
 		}
 		return fmt.Sprintf("*Fides: CRA triage candidate %s* (`%s`): %d production exposure(s); no CRA clock is running until an admin confirms.",
-			c.VulnID, c.CandidateID, len(c.Exposures))
+			vuln, id, len(c.Exposures))
 	case "snapshot.noncompliant":
 		var p struct {
 			EnvironmentID string   `json:"environment_id"`

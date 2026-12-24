@@ -41,6 +41,7 @@ const SECTIONS: { label: string; docs: Doc[] }[] = [
     label: "Reference",
     docs: [
       { title: "Features", path: "/features.md" },
+      { title: "Exposure Notifications", path: "/exposure.md" },
       { title: "CLI Reference", path: "/cli-reference.md" },
       { title: "User Stories", path: "/user-stories.md" },
       { title: "Small & Large Teams", path: "/teams.md" },

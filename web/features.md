@@ -241,6 +241,11 @@ write (payload: the trail id and `cause`, `attestation`, `approval` or
 commit status and reaches catch-all webhooks and the SIEM forwarders like any
 other event.
 
+With exposure matching on, Slack also receives the three `exposure.*` events
+and `cra.candidate.opened` (emitted from #593 on), and ServiceNow receives
+`exposure.kev_listed` and `cra.candidate.opened`. See
+[exposure notifications](exposure.md).
+
 The dispatcher records and retries each configured sink independently until
 it succeeds or reaches its attempt limit. When an event is first scheduled,
 the registered sink names are fixed for that event. A dispatcher with no
