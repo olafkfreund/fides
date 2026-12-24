@@ -105,8 +105,10 @@ and scored AI audit reports.
 | Variable | Purpose |
 |---|---|
 | `FIDES_EVENTS_ENABLED` | Turn on the outbox/dispatcher that drives sinks: webhooks, GitHub/GitLab commit-status, ServiceNow ITOM+CMDB, Slack |
-| `FIDES_EXPOSURE_MATCH_ENABLED` | `true` starts the per-tenant exposure matching job (`exposure.opened`, `exposure.kev_listed`, `exposure.closed`). Default off; also needs `FIDES_VULN_FEEDS` on. Independent of `FIDES_EVENTS_ENABLED`, which is needed to deliver them; Slack then gets all of them, ServiceNow `kev_listed` and `cra.candidate.opened`, neither with the package name |
+| `FIDES_EXPOSURE_MATCH_ENABLED` | `true` starts the per-tenant exposure matching job (`exposure.opened`, `exposure.kev_listed`, `exposure.closed`). Default off; also needs `FIDES_VULN_FEEDS` on. Independent of `FIDES_EVENTS_ENABLED`, which is needed to deliver them; Slack then gets all of them, ServiceNow `kev_listed` and `cra.candidate.opened`, neither with the package name. Read the result with `fides exposure` (`GET /api/v1/exposure`). |
+
 | `FIDES_EXPOSURE_MATCH_INTERVAL` | Go duration between matching runs (default `1h`) |
+| `FIDES_CRA_CANDIDATES_ENABLED` | `true` makes the exposure job record CRA triage candidates for KEV exposures in production and emit `cra.candidate.opened` / `cra.candidate.new_exposure`. Default off; needs `FIDES_EXPOSURE_MATCH_ENABLED`. Never creates a case |
 | `FIDES_VULN_FEEDS` | Public vulnerability feeds (CISA KEV, FIRST EPSS, opt-in OSV) into global tables: `off` (default), `download` (HTTPS, public files only) or `import` (air-gapped, reads `FIDES_VULN_FEEDS_DIR`). Independent of `FIDES_EVENTS_ENABLED` |
 | `FIDES_VULN_FEEDS_DIR` | Directory holding `known_exploited_vulnerabilities.json`, `epss_scores-current.csv.gz` and any `osv-<Ecosystem>.zip`; required for `import` |
 | `FIDES_VULN_FEEDS_INTERVAL` | Go duration between feed imports (default `24h`) |

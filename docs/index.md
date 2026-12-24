@@ -44,6 +44,7 @@ the same capabilities to AI tools (Claude Code, Cursor, Claude Desktop).
 | Database seeding & brand-new setup | [Setup & Seeding](setup.md) |
 | Full `fides` CLI command reference | [CLI Reference](cli-reference.md) |
 | MCP server for AI tools | [MCP Server](mcp-server.md) |
+| What vulnerable software runs where | [Exposure](exposure.md) |
 | Features & real-world examples | [Features & Examples](features.md) |
 | Supplying the three approval identities | [Segregation of Duties](segregation-of-duties.md) |
 | Onboarding a new repository end to end | [Onboarding a Repo](onboarding-a-repo.md) |

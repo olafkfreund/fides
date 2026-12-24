@@ -161,6 +161,9 @@ they work in a pipeline before anything has been recorded.
 | `fides cra correct --case <id> --file <correction.json>` | Record new milestone information or correct a deadline trigger |
 | `fides cra export --case <id> --file <stage.json>` | Save a draft worksheet for filing in the ENISA platform |
 | `fides cra submit --case <id> --file <submission.json>` | Record the actual filing that an operator confirms |
+| `fides cra candidates [--status open]` | List triage candidates (KEV exposures in production awaiting a decision; not cases) |
+| `fides cra candidates confirm --id <id> --awareness <RFC3339> --title <title>` | Admin: open a CRA case from a candidate, with the time you became aware |
+| `fides cra candidates dismiss --id <id> --reason <text>` | Admin: record why a candidate is not reportable |
 | `fides change-gate --trail <id>` | Evidence-backed approve/hold verdict + 0–100 risk score (exits 2 on HOLD) |
 | `fides approve --trail <id> [--reason <r>] [--role approver\|deployer] [--revoke]` | Record (or, with `--revoke`, withdraw) a segregation-of-duties approval (human vs machine; four-eyes = 2 distinct humans); refreshes the trail's `segregation-of-duties` attestation proving committer != approver != deployer. Never counts as the human approval when `FIDES_REQUIRE_HUMAN_APPROVAL=true` (API keys are not a login) |
 
@@ -188,6 +191,9 @@ retention (`FIDES_EVIDENCE_RETENTION_DAYS` / S3 Object Lock).
 | `fides search artifacts [--sha --commit --name]` | Search artifacts |
 | `fides search attestations [--type --trail --compliant]` | Search attestations |
 | `fides search components [--purl --artifact --name]` | Search SBOM components — "which artifacts contain component X" |
+| `fides exposure [--severity --kev --fixable --environment --tier --running --vuln]` | Open, unsuppressed findings and where they run or ran (see [Exposure](exposure.md)) |
+| `fides exposure coverage` | How much of what runs now Fides can judge |
+| `fides exposure package --purl <purl> [--below <version>]` | Artifacts that contain a package, what runs now and what ever ran |
 | `fides impact --cve <CVE-ID>` | Which artifacts + running environments are affected by a CVE (from ingested trivy/snyk/sarif/grype scans), with VEX-suppressed artifacts excluded |
 | `fides impact --backfill` | Re-extract CVEs from existing trivy/snyk/sarif/grype scan attestations into the impact index (admin; idempotent) — for scans recorded before CVE extraction shipped |
 | `fides vex --cve <CVE-ID> --status <not_affected\|affected\|fixed\|under_investigation> [--product <sha256>] [--subcomponent <purl>] [--justification <text>]` | Record a VEX statement (`--product`: empty = org-wide, or an artifact sha256; `--subcomponent`: a component purl). `not_affected` suppresses the CVE from `fides impact`; with `FIDES_VEX_V2_ENABLED` the latest, most specific statement decides and `fixed` suppresses too |

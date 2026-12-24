@@ -49,6 +49,29 @@ const (
 	ExposureClosed    = "exposure.closed"
 )
 
+// CRA triage candidate events (#593). A candidate is not a case: no clock runs
+// until an admin confirms it.
+const (
+	CRACandidateOpened      = "cra.candidate.opened"
+	CRACandidateNewExposure = "cra.candidate.new_exposure"
+)
+
+// CRAExposure is one exposure behind a candidate, as stored and sent.
+type CRAExposure struct {
+	ExposureID     uuid.UUID `json:"exposure_id"`
+	Environment    string    `json:"environment"`
+	Service        string    `json:"service"`
+	ArtifactSHA256 string    `json:"artifact_sha256"`
+}
+
+// CRACandidate is the payload of both candidate events; Exposures holds only
+// the entries this run added.
+type CRACandidate struct {
+	CandidateID uuid.UUID     `json:"candidate_id"`
+	VulnID      string        `json:"vuln_id"`
+	Exposures   []CRAExposure `json:"exposures"`
+}
+
 // Exposure is the payload of the three exposure events. Tier is "production",
 // "staging", "dev" or "" when the environment has none.
 // Field names follow issue #585, which #593 and #595 build on.
@@ -65,25 +88,6 @@ type Exposure struct {
 	At              time.Time  `json:"at"` // when this transition happened
 	OpenedAt        time.Time  `json:"opened_at"`
 	ClosedAt        *time.Time `json:"closed_at,omitempty"`
-}
-
-// CRACandidateOpened reports a KEV exposure in production that needs CRA triage.
-// Nothing emits it until #593.
-const CRACandidateOpened = "cra.candidate.opened"
-
-// CRACandidate is the payload of CRACandidateOpened.
-type CRACandidate struct {
-	CandidateID uuid.UUID              `json:"candidate_id"`
-	VulnID      string                 `json:"vuln_id"`
-	Exposures   []CRACandidateExposure `json:"exposures"`
-}
-
-// CRACandidateExposure is one exposure behind a candidate. It carries no package.
-type CRACandidateExposure struct {
-	ExposureID     uuid.UUID `json:"exposure_id"`
-	Environment    string    `json:"environment"`
-	Service        string    `json:"service"`
-	ArtifactSHA256 string    `json:"artifact_sha256"`
 }
 
 // Event is one outbox record.

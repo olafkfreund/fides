@@ -115,7 +115,7 @@ func (s *Server) handleReportAttestation(w http.ResponseWriter, r *http.Request)
 	}
 	// trail_id is caller-supplied. This endpoint WRITES compliance evidence, so
 	// without this a tenant could attest onto another tenant's trail.
-	if !s.requireTrailInOrg(w, r, trailID) {
+	if !s.requireTrailInOrg(w, r, trailID) || s.rejectExposureLedgerTrail(w, r, trailID) {
 		return
 	}
 

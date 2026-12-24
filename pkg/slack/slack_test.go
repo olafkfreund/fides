@@ -94,11 +94,11 @@ func TestFormatMessageExposure(t *testing.T) {
 		{events.ExposureKEVListed, exposure, ":rotating_light: Actively exploited: CVE-1 in prod/api. Fix now"},
 		{events.ExposureClosed, exposure, ":white_check_mark: CVE-1 no longer running in prod/api"},
 		{events.CRACandidateOpened, `{"vuln_id":"CVE-1","package":"SECRET-PKG"}`,
-			":scales: CRA triage needed: CVE-1 (KEV) in production. Confirm or dismiss within 24h of awareness"},
+			"*Fides: CRA triage candidate CVE-1* (`00000000-0000-0000-0000-000000000000`): 0 production exposure(s); no CRA clock is running until an admin confirms."},
 		{events.ExposureOpened, `{"vuln_id":"<a|b>","environment":"p&q","service":"<!channel>\nx"}`,
 			":warning: &lt;a|b&gt; now running in p&amp;q/&lt;!channel&gt; x"},
 		{events.ExposureOpened, `{`, "*Fides: exposure* (details unreadable)"},
-		{events.CRACandidateOpened, `{`, "*Fides: CRA triage* (details unreadable)"},
+		{events.CRACandidateOpened, `{`, "*Fides: CRA triage candidate* (details unreadable)"},
 		{"exposure.other", exposure, ""},
 	} {
 		if got := formatMessage(events.Event{Type: c.typ, Payload: []byte(c.payload)}); got != c.want {
@@ -115,5 +115,21 @@ func TestCRADeadlineMessage(t *testing.T) {
 	text := formatMessage(ev)
 	if !strings.Contains(text, "final overdue") || !strings.Contains(text, "2026-11-01T12:00:00Z") || strings.Contains(text, "restricted") {
 		t.Fatalf("unexpected reminder %q", text)
+	}
+}
+
+func TestCRACandidateMessage(t *testing.T) {
+	payload := []byte(`{"candidate_id":"d90baabe-29a9-4069-84c9-2f16211b3ebd","vuln_id":"CVE-2026-1234",
+		"exposures":[{"environment":"secretenv","service":"secretsvc"},{"environment":"secretenv","service":"other"}]}`)
+	for eventType, clock := range map[string]bool{events.CRACandidateOpened: true, events.CRACandidateNewExposure: false} {
+		text := formatMessage(events.Event{Type: eventType, Payload: payload})
+		if !strings.Contains(text, "CVE-2026-1234") || !strings.Contains(text, "d90baabe-29a9-4069-84c9-2f16211b3ebd") ||
+			!strings.Contains(text, "2 ") || strings.Contains(text, "secret") ||
+			strings.Contains(text, "no CRA clock is running until an admin confirms") != clock {
+			t.Errorf("%s message = %q", eventType, text)
+		}
+		if formatMessage(events.Event{Type: eventType, Payload: []byte(`{`)}) == "" {
+			t.Errorf("%s: unreadable payload gave no message", eventType)
+		}
 	}
 }

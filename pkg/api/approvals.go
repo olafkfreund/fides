@@ -159,7 +159,7 @@ func (s *Server) handleRecordApproval(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid trail id", http.StatusBadRequest)
 		return
 	}
-	if !s.requireTrailInOrg(w, r, trailID) {
+	if !s.requireTrailInOrg(w, r, trailID) || s.rejectExposureLedgerTrail(w, r, trailID) {
 		return
 	}
 	role := strings.TrimSpace(strings.ToLower(req.Role))

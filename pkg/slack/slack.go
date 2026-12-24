@@ -99,13 +99,18 @@ func formatMessage(ev events.Event) string {
 			return fmt.Sprintf(":white_check_mark: %s no longer running in %s", vuln, where)
 		}
 		return fmt.Sprintf(":warning: %s now running in %s", vuln, where)
-	case events.CRACandidateOpened:
+	case events.CRACandidateOpened, events.CRACandidateNewExposure:
 		var c events.CRACandidate
 		if err := json.Unmarshal(ev.Payload, &c); err != nil {
-			return "*Fides: CRA triage* (details unreadable)"
+			return "*Fides: CRA triage candidate* (details unreadable)"
 		}
-		return fmt.Sprintf(":scales: CRA triage needed: %s (KEV) in production. Confirm or dismiss within 24h of awareness",
-			mrkdwn.Replace(c.VulnID))
+		vuln, id := mrkdwn.Replace(c.VulnID), mrkdwn.Replace(c.CandidateID.String())
+		if ev.Type == events.CRACandidateNewExposure {
+			return fmt.Sprintf("*Fides: %d new production exposure(s)* for the already decided CRA candidate `%s` (%s).",
+				len(c.Exposures), id, vuln)
+		}
+		return fmt.Sprintf("*Fides: CRA triage candidate %s* (`%s`): %d production exposure(s); no CRA clock is running until an admin confirms.",
+			vuln, id, len(c.Exposures))
 	case "snapshot.noncompliant":
 		var p struct {
 			EnvironmentID string   `json:"environment_id"`

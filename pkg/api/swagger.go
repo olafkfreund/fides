@@ -56,6 +56,151 @@ const SwaggerJSON = `{
     }
   ],
   "paths": {
+    "/exposure": {
+      "get": {
+        "summary": "Open, unsuppressed findings and where they run or ran",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CollectionPage"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "400": {
+            "description": "Invalid parameter"
+          }
+        },
+        "parameters": [
+          {
+            "name": "vuln",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Vulnerability id or alias"
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CRITICAL",
+                "HIGH",
+                "MEDIUM",
+                "LOW",
+                "UNKNOWN"
+              ]
+            },
+            "description": "Matches max_severity"
+          },
+          {
+            "name": "kev",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "fixable",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging",
+                "dev"
+              ]
+            }
+          },
+          {
+            "name": "running",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "environment, tier and running hold on one exposure entry"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/PageCursor"
+          }
+        ]
+      }
+    },
+    "/exposure/coverage": {
+      "get": {
+        "summary": "Running digests Fides can and cannot judge, feed revisions and the last match run",
+        "responses": {
+          "200": {
+            "description": "Coverage counts"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/exposure/packages": {
+      "get": {
+        "summary": "Artifacts containing a package, what runs now and what ever ran (VEX does not apply)",
+        "responses": {
+          "200": {
+            "description": "Artifacts, warnings and a truncated flag"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "400": {
+            "description": "Invalid parameter"
+          }
+        },
+        "parameters": [
+          {
+            "name": "purl",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Package URL, with or without a version"
+          },
+          {
+            "name": "below",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Keep components with a lower semantic version"
+          }
+        ]
+      }
+    },
     "/impact": {
       "get": {
         "summary": "Artifacts affected by a CVE and the environments running them now (latest snapshot; archived excluded; VEX not_affected suppressed)",
@@ -72,6 +217,16 @@ const SwaggerJSON = `{
         "responses": {
           "200": {
             "description": "Affected artifacts, each with its running environments; every environment entry has environment, type, runtime_digest, since (first seen in this environment), and snapshot_at (the environment's latest report)."
+          }
+        }
+      }
+    },
+    "/exposure/ledger": {
+      "get": {
+        "summary": "The exposure ledger: the server-written trail of vuln-exposure attestations, for export as signed audit packs",
+        "responses": {
+          "200": {
+            "description": "flow_id, trail_id (current segment), count, and trails (trail_id, name, count per segment). Creates the flow and first trail if missing."
           }
         }
       }
@@ -205,6 +360,102 @@ const SwaggerJSON = `{
           }
         }
       }
+    },
+    "/cra/candidates": {
+      "get": {
+        "summary": "List CRA triage candidates",
+        "description": "A candidate is not a CRA case: no reporting clock runs until an admin confirms it.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "dismissed",
+                "confirmed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CollectionPage"
+          },
+          "400": {
+            "description": "Invalid status"
+          }
+        }
+      }
+    },
+    "/cra/candidates/{id}/dismiss": {
+      "post": {
+        "summary": "Dismiss a CRA triage candidate",
+        "responses": {
+          "200": {
+            "description": "Dismissed candidate"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Candidate is not open"
+          }
+        },
+        "description": "Requires a tenant Admin. Body: reason (1 to 2000 characters)."
+      },
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ]
+    },
+    "/cra/candidates/{id}/confirm": {
+      "post": {
+        "summary": "Confirm a CRA triage candidate and open its case",
+        "responses": {
+          "201": {
+            "description": "Case with deadlines, candidate_id and unlinked_artifacts"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Candidate is not open"
+          }
+        },
+        "description": "Requires a tenant Admin. Body: awareness_at (required, not in the future) and title."
+      },
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ]
     },
     "/cra/cases": {
       "get": {

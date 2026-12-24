@@ -162,7 +162,7 @@ func TestITOMSinkExposureRouting(t *testing.T) {
 	})
 	candidate, _ := json.Marshal(events.CRACandidate{
 		CandidateID: id, VulnID: "CVE-1",
-		Exposures: []events.CRACandidateExposure{{ExposureID: uuid.New(), Environment: "prod", Service: "api"}},
+		Exposures: []events.CRAExposure{{ExposureID: uuid.New(), Environment: "prod", Service: "api"}},
 	})
 	for _, c := range []struct {
 		typ     string

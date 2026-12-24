@@ -275,6 +275,8 @@ func main() {
 	if interval, on := api.ExposureMatchingFromEnv(feedsOn); on {
 		go api.RunExposureMatching(ctx, db, interval, time.Now)
 		log.Printf("Exposure matching enabled (every %s)", interval)
+	} else if os.Getenv("FIDES_CRA_CANDIDATES_ENABLED") == "true" {
+		log.Printf("WARNING: FIDES_CRA_CANDIDATES_ENABLED is set but exposure matching is off: no CRA candidates will be created")
 	}
 
 	<-ctx.Done()

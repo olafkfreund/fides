@@ -271,13 +271,18 @@ func (s *Server) appendCRAConfirmation(c *craTx, submission craSubmission) error
 			continue
 		}
 		var owned uuid.UUID
-		err := c.tx.QueryRowContext(c.ctx, `SELECT t.id FROM trails t JOIN flows f ON f.id = t.flow_id
-			WHERE f.org_id = $1 AND t.id = $2 FOR SHARE OF t, f`, c.p.OrgID, link.TrailID).Scan(&owned)
+		var flowName string
+		err := c.tx.QueryRowContext(c.ctx, `SELECT t.id, f.name FROM trails t JOIN flows f ON f.id = t.flow_id
+			WHERE f.org_id = $1 AND t.id = $2 FOR SHARE OF t, f`, c.p.OrgID, link.TrailID).Scan(&owned, &flowName)
 		if errors.Is(err, sql.ErrNoRows) {
 			return craError{http.StatusConflict, "linked trail is no longer available to the tenant"}
 		}
 		if err != nil {
 			return err
+		}
+		if flowName == exposureFlowName { // the exposure ledger takes server-written vuln-exposure records only (#592)
+			seen[link.TrailID] = true
+			continue
 		}
 		if err := s.appendAttestation(c.ctx, &models.Attestation{
 			ID: uuid.New(), TrailID: owned, Name: "CRA submission", TypeName: evidenceType,
