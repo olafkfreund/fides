@@ -279,6 +279,12 @@ with `exposure_id`, `environment`, `service` and `artifact_sha256`):
 | `cra.candidate.opened` | A new candidate is recorded |
 | `cra.candidate.new_exposure` | A dismissed or confirmed candidate gains an exposure |
 
+Each transition is also written to the
+[exposure ledger](verifying-a-fides-audit-pack.md#proof-of-exposure), a signed-pack
+exportable trail (`GET /api/v1/exposure/ledger`).
+
+The [Exposure](exposure.md) API, CLI and MCP tools read what runs where.
+
 ## 13. Other integration config (CLI)
 
 ```bash

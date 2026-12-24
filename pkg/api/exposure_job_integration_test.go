@@ -65,10 +65,12 @@ func newExposureFixture(t *testing.T) *exposureFixture {
 	})
 	f.exec("GRANT USAGE ON SCHEMA public TO " + role)
 	f.exec("GRANT SELECT ON organizations, environments, environment_snapshots, snapshot_artifacts, sbom_components, osv_advisories, osv_affected, kev_entries, vex_statements TO " + role)
-	f.exec("GRANT SELECT, INSERT ON vuln_match_orgs TO " + role)
+	f.exec("GRANT SELECT, INSERT, UPDATE ON vuln_match_orgs TO " + role)
 	f.exec("GRANT SELECT, INSERT, UPDATE ON vulnerability_findings, exposure_state TO " + role)
 	f.exec("GRANT INSERT ON integration_events TO " + role)
 	f.exec("GRANT SELECT, INSERT, UPDATE ON cra_candidates TO " + role)
+
+	f.exec("GRANT SELECT, INSERT ON flows, trails, attestations TO " + role)
 	f.app, err = sql.Open("postgres", withUserPassword(dsn, user, "test"))
 	if err != nil {
 		t.Fatal(err)
@@ -504,5 +506,25 @@ func TestIntegrationExposureRegistryScope(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("tenant A registered tenant B")
+	}
+}
+
+func TestExposureMatchRecordsRunIntegration(t *testing.T) {
+	f := newExposureFixture(t)
+	other, _ := f.newOrg()
+	f.built(f.org, "4.17.20")
+	f.built(other, "4.17.20")
+	ran := func(org uuid.UUID) []string {
+		return f.strings(`SELECT COALESCE(last_matched_at::text, 'never') FROM vuln_match_orgs WHERE org_id = $1`, org)
+	}
+	if got := ran(f.org); len(got) != 1 || got[0] != "never" {
+		t.Fatalf("before the job: %q", got)
+	}
+	f.run(f.org)
+	if got := ran(f.org); len(got) != 1 || got[0] == "never" {
+		t.Fatalf("after the job: %q", got)
+	}
+	if got := ran(other); len(got) != 1 || got[0] != "never" {
+		t.Fatalf("other org: %q", got)
 	}
 }

@@ -350,6 +350,32 @@ var toolRegistry = []registeredTool{
 		}},
 	}},
 	{readOnly, Tool{
+		Name:        "get_exposure",
+		Description: "List open, unsuppressed vulnerabilities and where the affected artifacts run or ran",
+		InputSchema: InputSchema{Type: "object", Properties: map[string]SchemaProp{
+			"vuln":        {Type: "string", Description: "vulnerability id or alias"},
+			"severity":    {Type: "string", Description: "CRITICAL, HIGH, MEDIUM, LOW or UNKNOWN (highest across scanners)"},
+			"kev":         {Type: "string", Description: "'true' or 'false': in the CISA known-exploited catalogue"},
+			"fixable":     {Type: "string", Description: "'true' or 'false': a fixed version is known"},
+			"environment": {Type: "string", Description: "environment UUID"},
+			"tier":        {Type: "string", Description: "production, staging or dev"},
+			"running":     {Type: "string", Description: "'true' or 'false'"},
+		}},
+	}},
+	{readOnly, Tool{
+		Name:        "get_exposure_coverage",
+		Description: "How much of what runs now Fides can judge for vulnerabilities, and when matching last ran",
+		InputSchema: InputSchema{Type: "object", Properties: map[string]SchemaProp{}},
+	}},
+	{readOnly, Tool{
+		Name:        "find_package_exposure",
+		Description: "Find which artifacts contain a package, which run now and which ever ran",
+		InputSchema: InputSchema{Type: "object", Properties: map[string]SchemaProp{
+			"purl":  {Type: "string", Description: "package URL, with or without a version, e.g. pkg:npm/lodash"},
+			"below": {Type: "string", Description: "only versions lower than this"},
+		}, Required: []string{"purl"}},
+	}},
+	{readOnly, Tool{
 		Name:        "search_attestations",
 		Description: "Search compliance attestations by evidence type and/or compliance status",
 		InputSchema: InputSchema{Type: "object", Properties: map[string]SchemaProp{
@@ -583,6 +609,31 @@ func handleToolCall(reqId interface{}, params ToolCallParams, serverURL string, 
 			result.Content = []TextContent{{Type: "text", Text: string(body)}}
 		}
 
+	case "get_exposure", "get_exposure_coverage", "find_package_exposure":
+		path, fetch, keys := "/api/v1/exposure", makeListRequest, []string{"vuln", "severity", "kev", "fixable", "environment", "tier", "running"}
+		switch params.Name {
+		case "get_exposure_coverage":
+			path, fetch, keys = path+"/coverage", makeGetRequest, nil
+		case "find_package_exposure":
+			path, fetch, keys = path+"/packages", makeGetRequest, []string{"purl", "below"}
+		}
+		q := neturl.Values{}
+		for _, k := range keys {
+			if v, ok := args[k].(string); ok && v != "" {
+				q.Set(k, v)
+			}
+		}
+		if len(q) > 0 {
+			path += "?" + q.Encode()
+		}
+		body, err := fetch(serverURL + path)
+		if err != nil {
+			result.IsError = true
+			result.Content = []TextContent{{Type: "text", Text: fmt.Sprintf("Error: %v", err)}}
+		} else {
+			result.Content = []TextContent{{Type: "text", Text: string(body)}}
+		}
+
 	case "search_artifacts":
 		q := neturl.Values{}
 		for _, k := range []string{"name", "sha", "commit"} {
@@ -758,6 +809,7 @@ func handleToolCall(reqId interface{}, params ToolCallParams, serverURL string, 
 var docCatalog = []struct{ Slug, Name, Desc string }{
 	{"getting_started", "Getting Started", "Self-hosting architecture, setup, and bootstrapping your first compliance flow"},
 	{"features", "Features", "Full feature overview: flows, trails, artifacts, attestations, environments, policies, controls"},
+	{"exposure", "Exposure", "What vulnerable software runs where, coverage and what unknown means"},
 	{"cli-reference", "CLI Reference", "The fides CLI: every command and flag with examples"},
 	{"environment-mcp-compliance", "Environment MCP Compliance", "How Fides queries live environments via MCP sensors to verify runtime compliance"},
 	{"servicenow-integration", "ServiceNow Integration", "CMDB, ITOM, ITSM, and MCP integration with ServiceNow"},

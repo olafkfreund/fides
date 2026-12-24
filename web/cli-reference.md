@@ -191,6 +191,9 @@ retention (`FIDES_EVIDENCE_RETENTION_DAYS` / S3 Object Lock).
 | `fides search artifacts [--sha --commit --name]` | Search artifacts |
 | `fides search attestations [--type --trail --compliant]` | Search attestations |
 | `fides search components [--purl --artifact --name]` | Search SBOM components — "which artifacts contain component X" |
+| `fides exposure [--severity --kev --fixable --environment --tier --running --vuln]` | Open, unsuppressed findings and where they run or ran (see [Exposure](exposure.md)) |
+| `fides exposure coverage` | How much of what runs now Fides can judge |
+| `fides exposure package --purl <purl> [--below <version>]` | Artifacts that contain a package, what runs now and what ever ran |
 | `fides impact --cve <CVE-ID>` | Which artifacts + running environments are affected by a CVE (from ingested trivy/snyk/sarif/grype scans), with VEX-suppressed artifacts excluded |
 | `fides impact --backfill` | Re-extract CVEs from existing trivy/snyk/sarif/grype scan attestations into the impact index (admin; idempotent) — for scans recorded before CVE extraction shipped |
 | `fides vex --cve <CVE-ID> --status <not_affected\|affected\|fixed\|under_investigation> [--product <sha256>] [--subcomponent <purl>] [--justification <text>]` | Record a VEX statement (`--product`: empty = org-wide, or an artifact sha256; `--subcomponent`: a component purl). `not_affected` suppresses the CVE from `fides impact`; with `FIDES_VEX_V2_ENABLED` the latest, most specific statement decides and `fixed` suppresses too |
