@@ -31,6 +31,7 @@ type mutationRoute struct {
 // Role checks cover the approved governance and evidence write rules, POST
 // previews, and the two stateful SSO GETs.
 var mutationRoutes = []mutationRoute{
+	{"PUT /api/v1/exposure/slas", "", `{"critical_days":7,"high_days":30,"medium_days":90,"low_days":null}`, adminOnly, 200, "remediation_slas", false},
 	{"POST /api/v1/orgs", "", `{"name":"created-org"}`, adminOnly, 201, "organizations", false},
 	{"POST /api/v1/flows", "", `{"name":"created-flow"}`, adminOnly, 201, "flows", false},
 	{"PUT /api/v1/flows", "", `{"id":"$flow","name":"renamed-flow"}`, adminOnly, 200, "flows", true},

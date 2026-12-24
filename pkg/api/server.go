@@ -104,6 +104,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/exposure", s.handleExposure)
 	mux.HandleFunc("GET /api/v1/exposure/coverage", s.handleExposureCoverage)
 	mux.HandleFunc("GET /api/v1/exposure/packages", s.handleExposurePackages)
+	mux.HandleFunc("GET /api/v1/exposure/slas", s.handleGetSLAs)
+	mux.HandleFunc("PUT /api/v1/exposure/slas", withMutationRole(auth.RoleAdmin, s.handleSaveSLAs))
 	mux.HandleFunc("POST /api/v1/vex", s.handleRecordVEX)
 	mux.HandleFunc("POST /api/v1/vex/openvex", s.handleImportOpenVEX)
 	// Backfill the CVE index from pre-existing scan attestations (#315).
