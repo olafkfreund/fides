@@ -200,7 +200,7 @@ func printUsage() {
 	fmt.Println("  verify-pack      Verify a signed audit pack offline (pack.zip --archive-key <pem>)")
 	fmt.Println("  audit            Download a trail's audit package ZIP (--trail <id> [--signed] [--output])")
 	fmt.Println("  search           Search artifacts/attestations/components (search artifacts|attestations|components ...)")
-	fmt.Println("  exposure         What vulnerable software runs where (exposure [coverage | package --purl <purl> --below <version>])")
+	fmt.Println("  exposure         What vulnerable software runs where (exposure [coverage | package --purl <purl> --below <version> | slas [set]])")
 	fmt.Println("  impact           Show artifacts + running environments affected by a CVE (--cve <CVE-ID>)")
 	fmt.Println("  vex              Record a VEX statement (--cve --status [--product --subcomponent --justification]) or import OpenVEX (import --file)")
 	fmt.Println("  env diff         Diff two environment snapshots (--env <id> [--from --to] [--reevaluate-change CHGxxxx])")

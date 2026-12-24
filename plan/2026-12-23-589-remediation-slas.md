@@ -310,6 +310,23 @@ in place.
 
 ## Evidence
 
+- 1 red: `go test ./pkg/db/ -run EveryOrgScopedTable` (migration only) -> FAIL, `remediation_slas` has no RLS policy
+- 1: `go test -p 1 -count=1 ./pkg/db/` -> ok
+- 2 red: `go test ./pkg/api/ -run MutationRouteInventory` (routes only) -> FAIL, "classify new route PUT /api/v1/exposure/slas"
+- 2 red: `go test ./pkg/api/ -run SLASettings` (empty handlers) -> FAIL, "GET = 200", empty body
+- 2: `go test -p 1 -count=1 ./pkg/api/ -run 'SLASettings|Mutation|Route|Swagger'` -> ok
+- 3 red: `go test ./pkg/api/ -run 'SLAClock|SLAFilter'` (types only) -> FAIL, `sla` null in 9 cases; filter unapplied, `sla=open` and `sla=` 200
+- 3: `go test -p 1 -count=1 ./pkg/api/ -run 'Exposure|Swagger'` -> ok
+- 3 guards removed one at a time (`-run SLAClock`, then restored): `v.org_id = $1` -> FAIL otherorg; `opened_at` check -> FAIL snapshotonly; tier check -> FAIL staging; `GREATEST` -> `opened_at` -> FAIL late, alias, otherorg
+- 4 red: `go test ./cmd/cli/ -run Exposure` -> FAIL, `--sla` is not a defined flag
+- 4: `go test -count=1 ./cmd/cli/ -run Exposure` -> ok
+- 5 red: none; documentation only, no failing check exists before the edit
+- 5: `bash scripts/check-docs-web-parity.sh` -> same sections; `markdownlint-cli2` on the 4 changed files -> 0 errors
+- 6: `go build ./...` -> ok; `go vet ./...` -> ok; `go test -p 1 -count=1 ./...` -> ok
+- 6: CI integration command with `-timeout 30m` -> ok, 0 top-level skips
+- 6: gosec v2.28.0 -> 0 issues; golangci-lint v2.12.2 -> 0 issues
+
 ## Review triage
 
 - codex r1: not obtained (quota_exhausted)
+- codex-diff r1: not obtained (quota_exhausted)

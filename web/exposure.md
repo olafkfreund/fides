@@ -41,8 +41,9 @@ shows each one. `accepted` is always `false` for now.
 | `environment` | Environment UUID |
 | `tier` | `production`, `staging` or `dev` |
 | `running` | `true` or `false` |
+| `sla` | `breached`: an entry is past its [remediation SLA](#remediation-slas) |
 
-`environment`, `tier` and `running` must all hold on the same entry of
+`environment`, `tier`, `running` and `sla` must all hold on the same entry of
 `exposures`. The array itself is not trimmed. A bad value answers 400. The list
 is paged with `limit` and the `Link` header.
 
@@ -80,6 +81,67 @@ environments and `ever_ran` every environment that ever reported the artifact,
 archived ones included. At most 1000 artifacts are returned, then `truncated` is
 `true`.
 
+## Remediation SLAs
+
+An SLA is a number of days per severity. Nothing is set by default, and there is
+no feature switch: an organisation without settings has no SLAs.
+
+- `GET /api/v1/exposure/slas` (any role) returns `critical_days`, `high_days`,
+  `medium_days` and `low_days`; `null` means no SLA.
+- `PUT /api/v1/exposure/slas` (admin) replaces all four. Each key must be
+  present, with `null` or a whole number from 1 to 3650. Anything else answers
+  400 and changes nothing.
+
+Read-only API keys get 403 on both routes, but still see `sla` in the list.
+
+### The clock
+
+Each entry of `exposures` has its own clock:
+
+- It runs only for an episode (`opened_at` is set) in an environment whose tier
+  is now `production`.
+- `first_known` is when your organisation first recorded the vulnerability in
+  that package name, under any of its ids, from any source and in any status.
+- `clock_start` is the later of `opened_at` and `first_known`, and `due_at` is
+  `clock_start` plus 24 hours per day. A rebuild that keeps the service running
+  the vulnerable package does not restart it.
+- The days come from the item's `max_severity`. `UNKNOWN`, or a severity
+  without days, has no SLA.
+- `state` is `open` or `breached` while the episode is open, and `met` or
+  `missed` once it is closed.
+- `published_at` is the advisory's publication date, when the OSV feed has it.
+  It is shown only and never moves the clock.
+
+Nothing derived is stored, so changing the settings or a severity moves `due_at`.
+
+Example: a service has run a package for 180 days, the vulnerability became
+known 2 days ago, and `critical_days` is 7. The clock started 2 days ago, so the
+entry is `open` and due in 5 days.
+
+```json
+"sla": {"days": 7, "published_at": null, "first_known": "2026-12-21T09:00:00Z",
+  "clock_start": "2026-12-21T09:00:00Z", "due_at": "2026-12-28T09:00:00Z", "state": "open"}
+```
+
+`sla: null` means no SLA applies. It does **not** mean "within SLA". Episodes
+exist only when exposure matching runs (`FIDES_EXPOSURE_MATCH_ENABLED=true`);
+without it every `sla` is `null`.
+
+`GET /api/v1/exposure?sla=breached` keeps the items with a breached entry. It is
+the only accepted value, and it must hold on the same entry as `environment`,
+`tier` and `running`.
+
+Keep in mind:
+
+- On the first matching run, `opened_at` is when Fides first saw the exposure,
+  not the real deployment time.
+- A service that is missing from one snapshot closes its episode; the next one
+  starts a new clock.
+- An environment marked `production` later keeps the older `opened_at` of its
+  episodes, which can be breached at once.
+- Scanners that name a package differently give separate items and clocks.
+  Findings without a purl open no episode, so they have no SLA.
+
 ## Limits
 
 - A closed episode keeps only its last digest. Use `ever_ran` for the history of
@@ -93,6 +155,9 @@ archived ones included. At most 1000 artifacts are returned, then `truncated` is
 fides exposure --severity CRITICAL --tier production --running true
 fides exposure coverage
 fides exposure package --purl pkg:npm/lodash --below 4.17.21
+fides exposure slas
+fides exposure slas set --critical 7 --high 30 --medium 90 --low 0   # 0 = no SLA
+fides exposure --sla breached
 ```
 
 The [MCP server](mcp-server.md) has the same three reads as `get_exposure`,

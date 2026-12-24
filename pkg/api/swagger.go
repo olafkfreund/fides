@@ -141,7 +141,17 @@ const SwaggerJSON = `{
             "schema": {
               "type": "boolean"
             },
-            "description": "environment, tier and running hold on one exposure entry"
+            "description": "environment, tier, running and sla hold on one exposure entry"
+          },
+          {
+            "name": "sla",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["breached"]
+            },
+            "description": "Only items with an entry past its due date. Each entry carries sla (days, published_at, first_known, clock_start, due_at, state), null when no SLA applies"
           },
           {
             "$ref": "#/components/parameters/PageLimit"
@@ -161,6 +171,54 @@ const SwaggerJSON = `{
           },
           "401": {
             "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/exposure/slas": {
+      "get": {
+        "summary": "Remediation SLA days per severity; null means no SLA",
+        "responses": {
+          "200": {
+            "description": "critical_days, high_days, medium_days, low_days"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace the remediation SLA days (admin); all four keys are required",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["critical_days", "high_days", "medium_days", "low_days"],
+                "additionalProperties": false,
+                "properties": {
+                  "critical_days": { "type": "integer", "minimum": 1, "maximum": 3650, "nullable": true },
+                  "high_days": { "type": "integer", "minimum": 1, "maximum": 3650, "nullable": true },
+                  "medium_days": { "type": "integer", "minimum": 1, "maximum": 3650, "nullable": true },
+                  "low_days": { "type": "integer", "minimum": 1, "maximum": 3650, "nullable": true }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved values"
+          },
+          "400": {
+            "description": "Invalid body"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin role required"
           }
         }
       }
