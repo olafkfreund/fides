@@ -177,7 +177,7 @@ func (s *Server) handleServiceNowChangeCheck(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "valid trail_id is required", http.StatusBadRequest)
 		return
 	}
-	if !s.requireTrailInOrg(w, r, trailID) {
+	if !s.requireTrailInOrg(w, r, trailID) || s.rejectExposureLedgerTrail(w, r, trailID) {
 		return
 	}
 	if req.ChangeNumber == "" && req.CI == "" {

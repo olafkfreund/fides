@@ -76,7 +76,7 @@ func (s *Server) handleAttestFetch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "valid trail_id is required", http.StatusBadRequest)
 		return
 	}
-	if !s.requireTrailInOrg(w, r, trailID) {
+	if !s.requireTrailInOrg(w, r, trailID) || s.rejectExposureLedgerTrail(w, r, trailID) {
 		return
 	}
 	sha := strings.ToLower(strings.TrimSpace(req.ArtifactSHA256))

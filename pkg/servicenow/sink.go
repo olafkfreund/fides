@@ -46,7 +46,8 @@ type snapshotPayload struct {
 // Deliver emits one em_event per shadow/drift finding for the event's tenant.
 func (s *ITOMSink) Deliver(ctx context.Context, ev events.Event) error {
 	cra := ev.Type == events.CRADeadlineDueSoon || ev.Type == events.CRADeadlineOverdue
-	if ev.Type != EventType && !cra {
+	exposure := ev.Type == events.ExposureKEVListed || ev.Type == events.CRACandidateOpened
+	if ev.Type != EventType && !cra && !exposure {
 		return nil
 	}
 	cfg, enabled, err := s.loader.ServiceNowConfig(ctx, ev.OrgID)
@@ -59,6 +60,9 @@ func (s *ITOMSink) Deliver(ctx context.Context, ev events.Event) error {
 
 	if cra {
 		return s.sendCRADeadline(ctx, cfg, ev)
+	}
+	if exposure {
+		return s.sendExposure(ctx, cfg, ev)
 	}
 
 	var p snapshotPayload
@@ -120,6 +124,48 @@ func (s *ITOMSink) sendCRADeadline(ctx context.Context, cfg Config, ev events.Ev
 		Description: fmt.Sprintf("CRA %s %s (deadline %s)", deadline.Stage, status, deadline.DueAt.UTC().Format(time.RFC3339)),
 		MessageKey:  messageKey(ev.Type, deadline.CaseID.String(), fmt.Sprintf("%s:%d", deadline.Stage, deadline.Revision)),
 	})
+}
+
+// sendExposure raises an alert for an actively exploited exposure or a CRA triage
+// candidate. The package name is deliberately never sent to ServiceNow.
+func (s *ITOMSink) sendExposure(ctx context.Context, cfg Config, ev events.Event) error {
+	em := Event{Source: "Fides-Compliance", Severity: "2"}
+	var id uuid.UUID
+	var info any
+	if ev.Type == events.ExposureKEVListed {
+		var x events.Exposure
+		if err := json.Unmarshal(ev.Payload, &x); err != nil {
+			return err
+		}
+		id = x.ExposureID
+		em.EventClass, em.Node, em.Resource, em.MetricName = "ActivelyExploitedExposure", x.EnvironmentName, x.ServiceName, x.VulnID
+		em.Description = fmt.Sprintf("Actively exploited: %s in %s/%s. Fix now", x.VulnID, x.EnvironmentName, x.ServiceName)
+		// An allowlist, so a field added to the payload is not sent by default.
+		info = map[string]any{
+			"exposure_id": x.ExposureID, "environment_id": x.EnvironmentID, "environment": x.EnvironmentName,
+			"tier": x.Tier, "service": x.ServiceName, "vuln_id": x.VulnID, "artifact_sha256": x.ArtifactSHA256,
+			"kev": x.KEV, "at": x.At, "opened_at": x.OpenedAt,
+		}
+	} else {
+		var c events.CRACandidate
+		if err := json.Unmarshal(ev.Payload, &c); err != nil {
+			return err
+		}
+		id, info = c.CandidateID, c
+		em.EventClass, em.Node, em.MetricName = "CRATriageCandidate", c.CandidateID.String(), c.VulnID
+		em.Description = fmt.Sprintf("CRA triage needed: %s (KEV) in production. Confirm or dismiss within 24h of awareness", c.VulnID)
+	}
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	em.AdditionalInfo = string(raw)
+	em.MessageKey = messageKey(ev.Type, id.String(), em.MetricName)
+	client, err := s.newClient(cfg)
+	if err != nil {
+		return err
+	}
+	return client.SendEvents(ctx, em)
 }
 
 // messageKey is a stable de-dup key so repeated snapshots update the same alert

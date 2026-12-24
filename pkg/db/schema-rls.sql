@@ -79,7 +79,9 @@ DECLARE
     'trail_anchors',
     'training_records',
     'vex_statements',
-    'exposure_state'
+    'exposure_state',
+    'cra_candidates',
+    'remediation_slas'
   ];
   -- NOTE: integration_events is deliberately NOT in this list. It is a system
   -- outbox that the background events dispatcher drains across ALL tenants on a

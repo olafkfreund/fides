@@ -113,6 +113,9 @@ func matchOrg(ctx context.Context, tx *sql.Tx, orgID uuid.UUID, now time.Time) e
 	if err := trackExposure(ctx, tx, orgID, now); err != nil {
 		return fmt.Errorf("track exposure: %w", err)
 	}
+	if err := openCRACandidates(ctx, tx, orgID); err != nil {
+		return fmt.Errorf("open CRA candidates: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE vuln_match_orgs SET last_matched_at = $2 WHERE org_id = $1`, orgID, now); err != nil {
 		return fmt.Errorf("record match run: %w", err)
 	}
@@ -358,6 +361,10 @@ func trackExposure(ctx context.Context, tx *sql.Tx, orgID uuid.UUID, now time.Ti
 	}
 	emit := func(eventType string, e episode) error {
 		e.At = now
+		// The ledger record commits with the state and the event, or none do (#592).
+		if err := recordExposureTransition(ctx, tx, orgID, eventType, e.Exposure); err != nil {
+			return fmt.Errorf("exposure ledger: %w", err)
+		}
 		return events.Enqueue(ctx, tx, orgID, eventType, e.Exposure)
 	}
 	for _, c := range current {

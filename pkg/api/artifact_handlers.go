@@ -44,7 +44,7 @@ func (s *Server) handleReportArtifact(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid trail_id", http.StatusBadRequest)
 			return
 		}
-		if !s.requireTrailInOrg(w, r, tID) {
+		if !s.requireTrailInOrg(w, r, tID) || s.rejectExposureLedgerTrail(w, r, tID) {
 			return
 		}
 		trailID = &tID

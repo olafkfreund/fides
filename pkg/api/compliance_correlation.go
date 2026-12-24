@@ -154,7 +154,7 @@ func (s *Server) handleComplianceCorrelation(w http.ResponseWriter, r *http.Requ
 		`SELECT to_char(date_trunc('week', at.created_at), 'IYYY-"W"IW') AS period,
 		        count(*) FILTER (WHERE NOT at.is_compliant), count(*)
 		 FROM attestations at JOIN trails tr ON tr.id = at.trail_id JOIN flows f ON f.id = tr.flow_id
-		 WHERE f.org_id = $1 AND at.created_at > now() - make_interval(days => $2)
+		 WHERE f.org_id = $1 AND at.type_name <> 'vuln-exposure' AND at.created_at > now() - make_interval(days => $2)
 		 GROUP BY period`, orgID, days)
 	if err != nil {
 		internalError(w, err)

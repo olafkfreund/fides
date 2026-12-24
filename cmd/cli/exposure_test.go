@@ -8,9 +8,11 @@ import (
 )
 
 func TestExposureCommands(t *testing.T) {
-	var got []string
+	var got, sent []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = append(got, r.URL.Path+"?"+r.URL.Query().Encode())
+		body, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+string(body))
 		_, _ = io.WriteString(w, "[]")
 	}))
 	defer server.Close()
@@ -35,8 +37,27 @@ func TestExposureCommands(t *testing.T) {
 			t.Errorf("%q requested %q, want %q", c.args, got, c.want)
 		}
 	}
+	const slas = "/api/v1/exposure/slas?"
+	for _, c := range []struct {
+		args       []string
+		want, sent string
+	}{
+		{[]string{"--sla", "breached"}, "/api/v1/exposure?sla=breached", "GET "},
+		{[]string{"slas"}, slas, "GET "},
+		{[]string{"slas", "set", "--critical", "7", "--high", "30", "--medium", "0", "--low", "-1"}, slas,
+			`PUT {"critical_days":7,"high_days":30,"low_days":-1,"medium_days":null}`},
+	} {
+		got, sent = nil, nil
+		if _, err := runExposure(config, c.args); err != nil {
+			t.Fatalf("%q: %v", c.args, err)
+		}
+		if len(got) != 1 || got[0] != c.want || sent[0] != c.sent {
+			t.Errorf("%q sent %q %q, want %q %q", c.args, got, sent, c.want, c.sent)
+		}
+	}
 	got = nil
-	for _, args := range [][]string{{"package"}, {"nope"}, {"coverage", "extra"}} {
+	for _, args := range [][]string{{"slas", "set", "--critical", "7", "--high", "30", "--medium", "90"}, {"slas", "set"},
+		{"slas", "nope"}, {"slas", "set", "--critical", "7", "--high", "30", "--medium", "90", "--low", "1", "extra"}, {"package"}, {"nope"}, {"coverage", "extra"}} {
 		if _, err := runExposure(config, args); err == nil {
 			t.Errorf("%q: no error", args)
 		}

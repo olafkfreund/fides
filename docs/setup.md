@@ -64,6 +64,7 @@ tenant/admin values):
 | `FIDES_VULN_FEEDS` | `off` (default), `download` or `import`: public vulnerability feeds, see below |
 | `FIDES_EXPOSURE_MATCH_ENABLED` | `true` matches SBOM components against the imported OSV data and tracks what is running (default off; needs the feeds on) |
 | `FIDES_EXPOSURE_MATCH_INTERVAL` | Go duration between matching runs (default `1h`) |
+| `FIDES_CRA_CANDIDATES_ENABLED` | `true` records CRA triage candidates for KEV exposures in production (default off; needs exposure matching) |
 | `FIDES_VULN_FEEDS_DIR` | directory read in `import` mode (required there) |
 | `FIDES_VULN_FEEDS_INTERVAL` | Go duration between feed imports (default `24h`) |
 | `FIDES_VULN_FEED_ECOSYSTEMS` | OSV ecosystems to import, comma separated (default none) |

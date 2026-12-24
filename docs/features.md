@@ -244,6 +244,11 @@ write (payload: the trail id and `cause`, `attestation`, `approval` or
 commit status and reaches catch-all webhooks and the SIEM forwarders like any
 other event.
 
+With exposure matching on, Slack also receives the three `exposure.*` events
+and `cra.candidate.opened` (emitted from #593 on), and ServiceNow receives
+`exposure.kev_listed` and `cra.candidate.opened`. See
+[exposure notifications](exposure.md).
+
 The dispatcher records and retries each configured sink independently until
 it succeeds or reaches its attempt limit. When an event is first scheduled,
 the registered sink names are fixed for that event. A dispatcher with no
@@ -272,6 +277,19 @@ The payload holds `exposure_id`, `environment_id`, `environment` (its name),
 `package`, `artifact_sha256`, `kev`, `at` (when the transition happened),
 `opened_at` and, on close, `closed_at`. An episode is not closed while its service runs an artifact Fides
 cannot judge (no digest, or neither an SBOM nor findings).
+
+CRA [triage candidates](#triage-candidates) add two events. Both carry
+`candidate_id`, `vuln_id` and `exposures` (the entries added by that run, each
+with `exposure_id`, `environment`, `service` and `artifact_sha256`):
+
+| Event | When |
+|---|---|
+| `cra.candidate.opened` | A new candidate is recorded |
+| `cra.candidate.new_exposure` | A dismissed or confirmed candidate gains an exposure |
+
+Each transition is also written to the
+[exposure ledger](verifying-a-fides-audit-pack.md#proof-of-exposure), a signed-pack
+exportable trail (`GET /api/v1/exposure/ledger`).
 
 The [Exposure](exposure.md) API, CLI and MCP tools read what runs where. An
 admin can accept a vulnerability until a date, or import `.snyk` ignores;
@@ -586,6 +604,30 @@ With `FIDES_EVENTS_ENABLED=true`, the outbox queues due-soon reminders one
 hour before a deadline and overdue reminders once the deadline passes.
 Configured Slack and ServiceNow destinations receive the case ID, stage, and
 deadline. Corrections retain prior deadlines and reminder history.
+
+### Triage candidates
+
+With `FIDES_CRA_CANDIDATES_ENABLED=true` (default off, needs exposure matching),
+each matching run records a candidate for every CISA KEV vulnerability that is
+open in an environment with tier `production`: one candidate per tenant and CVE,
+listing the affected environments, services and artifact digests. Environments
+with no tier never produce one.
+
+A candidate is not a case: under Article 14 the 24-hour clock runs from your
+awareness, and a feed match is not awareness. Confirm a candidate with the time
+you actually became aware, which may be earlier than the detection. See
+[Article 14 of the Cyber Resilience Act](https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=CELEX%3A32024R2847).
+
+- `fides cra candidates [--status open|dismissed|confirmed]` lists them.
+- `fides cra candidates confirm --id <id> --awareness <RFC3339> --title <title>`
+  (Admin) opens a vulnerability case and links the affected artifacts. Digests
+  that no longer belong to a trail are returned as `unlinked_artifacts`.
+- `fides cra candidates dismiss --id <id> --reason <text>` (Admin) records why
+  it is not reportable. A dismissed candidate is never re-opened; to report it
+  later, use `fides cra create`.
+
+A candidate stays as it is when the exposure closes. A confirmed case does not
+gain links for artifacts that appear later.
 
 ## 24. External RFC3161 timestamp anchoring
 

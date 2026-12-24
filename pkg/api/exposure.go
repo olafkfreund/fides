@@ -27,6 +27,17 @@ type exposureEntry struct {
 	ClosedAt      *time.Time `json:"closed_at"`
 	Running       bool       `json:"running"`
 	Accepted      bool       `json:"accepted"`
+	// SLA is null when no SLA applies, which is not the same as within SLA.
+	SLA *exposureSLA `json:"sla"`
+}
+
+type exposureSLA struct {
+	Days        int        `json:"days"`
+	PublishedAt *time.Time `json:"published_at"`
+	FirstKnown  time.Time  `json:"first_known"`
+	ClockStart  time.Time  `json:"clock_start"`
+	DueAt       time.Time  `json:"due_at"`
+	State       string     `json:"state"`
 }
 
 type exposureItem struct {
@@ -117,8 +128,17 @@ func severityCaseSQL(column string) string {
 	return q + " ELSE 0 END"
 }
 
+// slaDaysSQL picks the settings column for a severityRank, over column.
+func slaDaysSQL(column string) string {
+	q := "CASE " + column
+	for _, s := range severityLabels {
+		q += fmt.Sprintf(" WHEN %d THEN (SELECT %s_days FROM sla)", severityRank(s), strings.ToLower(s))
+	}
+	return q + " END"
+}
+
 // exposureSQL lists one row per (artifact, package, vulnerability key). $1 is
-// the org, $2..$9 the filters (” when unset). Every environments and artifacts
+// the org, $2..$10 the filters (” when unset). Every environments and artifacts
 // join carries $1: artifacts.sha256 is global and there is no RLS backstop.
 // shortcut: groups all of the org's open findings per page, materialise it if a
 // large tenant is slow.
@@ -131,6 +151,18 @@ func exposureSQL() string {
 			COALESCE((SELECT min(v) FROM unnest(vf.aliases || vf.vuln_id::text) v WHERE v LIKE 'CVE-%'), vf.vuln_id) AS vkey
 		FROM vulnerability_findings vf
 		WHERE vf.org_id = $1 AND vf.status = 'open'` + exposureVEXFilter() + `),
+	sla AS (SELECT * FROM remediation_slas WHERE org_id = $1),
+	-- When the org first knew of the vulnerability in the package, under any of
+	-- its ids, any status or source (#589). Skipped for an org without SLAs.
+	known AS (SELECT k.package_name, k.vkey, min(v.first_seen_at) AS first_known,
+			(SELECT min(o.published) FROM osv_advisories o WHERE o.id = ANY(k.ids)) AS published
+		FROM (SELECT f.package_name, f.vkey, array_agg(DISTINCT n) AS ids
+			FROM f CROSS JOIN LATERAL unnest(f.aliases || f.vuln_id::text) n
+			WHERE EXISTS (SELECT 1 FROM sla)
+			GROUP BY f.package_name, f.vkey) k
+		JOIN vulnerability_findings v ON v.org_id = $1 AND v.package_name = k.package_name
+			AND (v.vuln_id = ANY(k.ids) OR v.aliases && k.ids)
+		GROUP BY k.package_name, k.vkey, k.ids),
 	-- An open episode covers every digest the service runs now, a closed one only its own (D4).
 	ep AS (SELECT f.artifact_sha256, f.package_name, f.vkey, x.environment_id, x.service_name, x.opened_at, x.closed_at
 		FROM exposure_state x
@@ -185,28 +217,48 @@ func exposureSQL() string {
 				WHERE x->>'running' = 'true' AND x->>'accepted' = 'false')
 			ELSE EXISTS (SELECT 1 FROM cover c WHERE c.artifact_sha256 = y.artifact_sha256
 				AND c.package_name = y.package_name AND c.vkey = y.vkey AND c.environment_id IS NULL) END AS accepted
-	FROM (SELECT grouped.*, COALESCE(ex.entries, '[]'::jsonb) AS entries,
+	FROM (SELECT grouped.*,
+			-- The SLA clock (#589): only an episode in a production environment,
+			-- from the later of opened_at and first_known. Days are 24 h each.
+			(SELECT COALESCE(jsonb_agg(x.e || jsonb_build_object('sla', CASE WHEN c.clock_start IS NOT NULL THEN
+					jsonb_build_object('days', d.days, 'published_at', k.published, 'first_known', k.first_known,
+						'clock_start', c.clock_start, 'due_at', c.clock_start + make_interval(hours => d.days * 24),
+						'state', CASE
+							WHEN x.e->>'closed_at' IS NULL THEN
+								CASE WHEN now() > c.clock_start + make_interval(hours => d.days * 24) THEN 'breached' ELSE 'open' END
+							WHEN (x.e->>'closed_at')::timestamptz <= c.clock_start + make_interval(hours => d.days * 24) THEN 'met'
+							ELSE 'missed' END)
+					END) ORDER BY x.n), '[]'::jsonb)
+				FROM jsonb_array_elements(ex.entries) WITH ORDINALITY x(e, n)
+				CROSS JOIN LATERAL (SELECT ` + slaDaysSQL("grouped.rank") + ` AS days) d
+				CROSS JOIN LATERAL (SELECT CASE WHEN d.days IS NOT NULL AND k.first_known IS NOT NULL
+					AND x.e->>'tier' = 'production' AND x.e->>'opened_at' IS NOT NULL
+					THEN GREATEST((x.e->>'opened_at')::timestamptz, k.first_known) END AS clock_start) c) AS entries,
 			grouped.rank::text || to_char(grouped.first_seen AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS') AS sort_key,
 			md5(jsonb_build_array(grouped.artifact_sha256, grouped.package_name, grouped.vkey)::text) AS tie
-		FROM grouped LEFT JOIN ex USING (artifact_sha256, package_name, vkey)) y) g
+		FROM grouped LEFT JOIN ex USING (artifact_sha256, package_name, vkey)
+			LEFT JOIN known k USING (package_name, vkey)) y) g
 	LEFT JOIN artifacts a ON a.sha256 = g.artifact_sha256 AND a.org_id = $1
 	WHERE (g.vuln_match
 		AND ($3 = '' OR g.rank = NULLIF($3, '')::int)
 		AND ($4 = '' OR g.kev = (NULLIF($4, '') = 'true'))
 		AND ($5 = '' OR g.fixable = (NULLIF($5, '') = 'true'))
-		-- accepted applies to the same entry as environment, tier and running (#591 D8).
-		AND CASE WHEN $6 = '' AND $7 = '' AND $8 = '' THEN $9 = '' OR g.accepted = ($9 = 'true')
+		-- accepted and sla apply to the same entry as environment, tier and running
+		-- (#591 D8, #589 D13). With none of those, accepted is the item's and sla any entry's.
+		AND CASE WHEN $6 = '' AND $7 = '' AND $8 = '' THEN ($9 = '' OR g.accepted = ($9 = 'true'))
+				AND ($10 = '' OR EXISTS (SELECT 1 FROM jsonb_array_elements(g.entries) x WHERE x->'sla'->>'state' = $10))
 			ELSE EXISTS (SELECT 1 FROM jsonb_array_elements(g.entries) x
 				WHERE ($6 = '' OR x->>'environment_id' = $6) AND ($7 = '' OR x->>'tier' = $7)
-				  AND ($8 = '' OR x->>'running' = $8) AND ($9 = '' OR x->>'accepted' = $9)) END)`
+				  AND ($8 = '' OR x->>'running' = $8) AND ($9 = '' OR x->>'accepted' = $9)
+				  AND ($10 = '' OR x->'sla'->>'state' = $10)) END)`
 }
 
 // exposureFilters validates the query (D6): a bad value is a 400, never a
-// silently wider answer. It returns the arguments $2..$9 of exposureSQL.
+// silently wider answer. It returns the arguments $2..$10 of exposureSQL.
 func exposureFilters(r *http.Request) ([]any, error) {
 	q := r.URL.Query()
 	value := map[string]string{}
-	for _, name := range []string{"vuln", "severity", "kev", "fixable", "environment", "tier", "running", "accepted"} {
+	for _, name := range []string{"vuln", "severity", "kev", "fixable", "environment", "tier", "running", "accepted", "sla"} {
 		if len(q[name]) > 1 || (q.Has(name) && q.Get(name) == "") {
 			return nil, fmt.Errorf("%s needs exactly one value", name)
 		}
@@ -236,8 +288,11 @@ func exposureFilters(r *http.Request) ([]any, error) {
 	if v := value["tier"]; v != "" && v != "production" && v != "staging" && v != "dev" {
 		return nil, errors.New("tier must be production, staging or dev")
 	}
+	if v := value["sla"]; v != "" && v != "breached" {
+		return nil, errors.New("sla must be breached")
+	}
 	return []any{value["vuln"], value["severity"], value["kev"], value["fixable"],
-		value["environment"], value["tier"], value["running"], value["accepted"]}, nil
+		value["environment"], value["tier"], value["running"], value["accepted"], value["sla"]}, nil
 }
 
 // handleExposure lists open, unsuppressed findings and where they run or ran.

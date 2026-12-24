@@ -84,3 +84,31 @@ signer and timestamp proof. Packs are limited to 128 MiB compressed and
 Incomplete coverage includes older attestations, missing historical signer
 proofs, or a current chain head without a timestamp. A failed check on any
 included proof returns an invalid result even if historical gaps also exist.
+
+## Proof of exposure
+
+With exposure matching on (`FIDES_EXPOSURE_MATCH_ENABLED=true`), Fides writes a
+`vuln-exposure` attestation each time an episode opens, is listed in CISA KEV,
+or closes. The records sit in one hash chain, the flow `fides-exposure`, so you
+can show what ran, where, and from when to when. Clients cannot post
+attestations or create trails there.
+
+Get the trail ids, then export and verify each segment:
+
+```bash
+curl -s -H "Authorization: Bearer $FIDES_API_TOKEN" "$FIDES_SERVER_URL/api/v1/exposure/ledger"
+fides audit --signed --trail "$TRAIL_ID" --output exposure.zip
+fides verify-pack exposure.zip --archive-key audit-pack-public.pem
+```
+
+A segment holds 5000 records; after that the ledger continues on
+`exposure-ledger-000002`, then `-000003`. The first record of a new segment
+carries `previous_trail_id` and `previous_chain_head`: compare them with the
+pack of the segment before it, so a missing segment shows.
+
+The times in the records are the server's. The chain shows that they were not
+changed afterwards, not that they were right. Independent proof of time needs a
+timestamp anchor on the trail (`POST /api/v1/trails/{id}/anchor`).
+
+Episodes that opened before the ledger existed have no `opened` record; their
+later records still carry `opened_at`.

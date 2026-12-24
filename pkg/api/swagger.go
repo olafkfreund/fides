@@ -141,7 +141,17 @@ const SwaggerJSON = `{
             "schema": {
               "type": "boolean"
             },
-            "description": "environment, tier and running hold on one exposure entry"
+            "description": "environment, tier, running and sla hold on one exposure entry"
+          },
+          {
+            "name": "sla",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["breached"]
+            },
+            "description": "Only items with an entry past its due date. Each entry carries sla (days, published_at, first_known, clock_start, due_at, state), null when no SLA applies"
           },
           {
             "name": "accepted",
@@ -170,6 +180,54 @@ const SwaggerJSON = `{
           },
           "401": {
             "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/exposure/slas": {
+      "get": {
+        "summary": "Remediation SLA days per severity; null means no SLA",
+        "responses": {
+          "200": {
+            "description": "critical_days, high_days, medium_days, low_days"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      },
+      "put": {
+        "summary": "Replace the remediation SLA days (admin); all four keys are required",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["critical_days", "high_days", "medium_days", "low_days"],
+                "additionalProperties": false,
+                "properties": {
+                  "critical_days": { "type": "integer", "minimum": 1, "maximum": 3650, "nullable": true },
+                  "high_days": { "type": "integer", "minimum": 1, "maximum": 3650, "nullable": true },
+                  "medium_days": { "type": "integer", "minimum": 1, "maximum": 3650, "nullable": true },
+                  "low_days": { "type": "integer", "minimum": 1, "maximum": 3650, "nullable": true }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved values"
+          },
+          "400": {
+            "description": "Invalid body"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin role required"
           }
         }
       }
@@ -226,6 +284,16 @@ const SwaggerJSON = `{
         "responses": {
           "200": {
             "description": "Affected artifacts, each with its running environments; every environment entry has environment, type, runtime_digest, since (first seen in this environment), and snapshot_at (the environment's latest report)."
+          }
+        }
+      }
+    },
+    "/exposure/ledger": {
+      "get": {
+        "summary": "The exposure ledger: the server-written trail of vuln-exposure attestations, for export as signed audit packs",
+        "responses": {
+          "200": {
+            "description": "flow_id, trail_id (current segment), count, and trails (trail_id, name, count per segment). Creates the flow and first trail if missing."
           }
         }
       }
@@ -359,6 +427,102 @@ const SwaggerJSON = `{
           }
         }
       }
+    },
+    "/cra/candidates": {
+      "get": {
+        "summary": "List CRA triage candidates",
+        "description": "A candidate is not a CRA case: no reporting clock runs until an admin confirms it.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "dismissed",
+                "confirmed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/CollectionPage"
+          },
+          "400": {
+            "description": "Invalid status"
+          }
+        }
+      }
+    },
+    "/cra/candidates/{id}/dismiss": {
+      "post": {
+        "summary": "Dismiss a CRA triage candidate",
+        "responses": {
+          "200": {
+            "description": "Dismissed candidate"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Candidate is not open"
+          }
+        },
+        "description": "Requires a tenant Admin. Body: reason (1 to 2000 characters)."
+      },
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ]
+    },
+    "/cra/candidates/{id}/confirm": {
+      "post": {
+        "summary": "Confirm a CRA triage candidate and open its case",
+        "responses": {
+          "201": {
+            "description": "Case with deadlines, candidate_id and unlinked_artifacts"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Candidate is not open"
+          }
+        },
+        "description": "Requires a tenant Admin. Body: awareness_at (required, not in the future) and title."
+      },
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ]
     },
     "/cra/cases": {
       "get": {

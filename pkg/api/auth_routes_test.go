@@ -31,6 +31,7 @@ type mutationRoute struct {
 // Role checks cover the approved governance and evidence write rules, POST
 // previews, and the two stateful SSO GETs.
 var mutationRoutes = []mutationRoute{
+	{"PUT /api/v1/exposure/slas", "", `{"critical_days":7,"high_days":30,"medium_days":90,"low_days":null}`, adminOnly, 200, "remediation_slas", false},
 	{"POST /api/v1/orgs", "", `{"name":"created-org"}`, adminOnly, 201, "organizations", false},
 	{"POST /api/v1/flows", "", `{"name":"created-flow"}`, adminOnly, 201, "flows", false},
 	{"PUT /api/v1/flows", "", `{"id":"$flow","name":"renamed-flow"}`, adminOnly, 200, "flows", true},
@@ -45,6 +46,8 @@ var mutationRoutes = []mutationRoute{
 	{"PATCH /api/v1/cra/cases/{id}", "craCase", `{"links":[{"trail_id":"$trail"}]}`, writerOnly, 200, "cra_case_links", true},
 	{"POST /api/v1/cra/cases/{id}/exports", "craCase", `{"stage":"early-warning"}`, writerOnly, 201, "cra_case_exports", true},
 	{"POST /api/v1/cra/cases/{id}/submissions", "craCase", `{"export_id":"$craExport","payload_sha256":"0000000000000000000000000000000000000000000000000000000000000000","worksheet_sha256":"0000000000000000000000000000000000000000000000000000000000000000","operator":"fixture operator","submitted_at":"2026-01-02T00:00:00Z","external_reference":"fixture receipt"}`, writerOnly, 201, "cra_case_submissions", true},
+	{"POST /api/v1/cra/candidates/{id}/dismiss", "craCandidate", `{"reason":"fixture review"}`, adminOnly, 200, "cra_candidates", true},
+	{"POST /api/v1/cra/candidates/{id}/confirm", "craCandidate", `{"title":"fixture","awareness_at":"2026-01-01T00:00:00Z"}`, adminOnly, 201, "cra_cases", true},
 	{"POST /api/v1/controls", "", `{"key":"added","name":"New control","required_types":["fixture"]}`, adminOnly, 201, "controls", false},
 	{"POST /api/v1/controls/{id}/archive", "control", `{}`, adminOnly, 200, "controls", true},
 	{"POST /api/v1/controls/{id}/unarchive", "control", `{}`, adminOnly, 200, "controls", true},
